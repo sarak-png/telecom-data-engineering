@@ -1,9 +1,10 @@
 # Manual read-only FLOAT conversion validation
 
-`telecom_pipeline.float_validation` compares original CSV Decimal values with the
-existing Analytics FLOAT values through the fixed-SELECT read-only adapter.
-It reuses `precision.assess_metric()` with its existing policy and supplies no
-documented-grid rule or numerical tolerance. Every success and error report
+`telecom_pipeline.float_validation` is the retained CLI wrapper for comparison
+logic in `precision.py`: `assess_metric()`, `compare_snapshot()` and
+`validate_conversion()`. It compares original CSV Decimal values with existing
+Analytics FLOAT values through the fixed-SELECT adapter, with no precision-grid
+recovery or numerical tolerance. Every success and error report
 includes `publication_allowed=false`.
 
 ## Exact manual command
@@ -78,9 +79,10 @@ load transformation or conversion behavior. Keep that result for review.
 
 NULL and zero stay distinct throughout the assessment. No values are filled,
 rounded to observed source formatting or accepted using an epsilon/ULP allowance.
-The existing precision policy and live incremental comparison retain their APIs
-and behavior. See the [precision policy](float-precision-policy.md) for its
-authoritative precision-evidence requirements.
+Metric/snapshot checks now live in `precision.py`, while this CLI remains a thin
+wrapper. The live incremental comparison keeps its existing behavior. The retired
+`precision=` grid API is not available; no numerical tolerance was introduced. See the [precision policy](float-precision-policy.md) for its
+comparison rules and evidence limits.
 
 ## Results and next review
 
@@ -118,3 +120,6 @@ passed. The complete offline suite, explicitly excluding the live test, reported
 pre-existing files under `telecom_pipeline`, `tests`, `config`, `sql` and `data/raw`
 matched before and after development, including the precision module, comparison
 adapter, original CSV and synthetic fixture. No live query was run during this task.
+
+After precision/connection simplification (2026-12-05), all **301 retained offline
+tests passed**. The existing CLI and its entry-point/redaction checks are retained.

@@ -98,7 +98,7 @@ historical snapshot. Future source updates require a reviewed baseline change.
 DDL and load statements are separate files because DDL has different transaction
 semantics. Review and approve each object and load before running the sequence.
 
-The earlier `sql/004_staging_preview.sql` and `sql/005_mart_preview.sql` describe
+The retired previews (recoverable on `backup-original`) describe
 the old metadata-enriched design. The new `sql/analytics/` drafts use the confirmed
 TRA_TRAFFIC_CLEAN column names and ANALYTICS target schema.
 

@@ -4,11 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import sys
 
 import pytest
 
-from telecom_pipeline import snowflake_loader
 from telecom_pipeline.ingestion import load_tra_csv
 from telecom_pipeline.snowflake_config import DEFAULT_DATABASE, WAREHOUSE_CONTRACT
 from telecom_pipeline.validation import COLUMNS
@@ -145,25 +143,7 @@ def test_legacy_objects_are_documented_without_automatic_aliases():
         "RAW.TRA_TRAFFIC", "STAGING.TRA_TRAFFIC", "MART.FACT_TELECOM_QUARTERLY", "OPS.INGESTION_BATCHES",
     }
     assert all(obj["automatic_replacement"] is None and obj["reason"] for obj in legacy)
-    assert len(snowflake_loader.RAW_COLUMNS) == 14
     assert len(OBJECTS["raw_source"]["columns"]) == 9
-
-
-def test_offline_plan_reports_current_contract_and_legacy_executor(monkeypatch, capsys):
-    def forbidden(*args, **kwargs):
-        pytest.fail("An offline contract plan attempted cloud execution")
-
-    monkeypatch.setattr(snowflake_loader, "load", forbidden)
-    monkeypatch.setattr(snowflake_loader, "connect", forbidden)
-    monkeypatch.delenv("SNOWFLAKE_DATABASE", raising=False)
-    monkeypatch.setattr(sys, "argv", ["snowflake_loader", str(ROOT / "data/raw/tra-open-data-traffic.csv")])
-    assert snowflake_loader.main() == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["status"] == "OFFLINE_PLAN"
-    assert result["cloud_executed"] is False
-    assert result["expected_rows"] == 66
-    assert result["warehouse_contract"]["confirmed_objects"]["staging_clean"] == "TELECOM_DB.STAGING.TRA_TRAFFIC_CLEAN"
-    assert result["warehouse_contract"]["executor_status"].startswith("legacy_raw_ops_adapter")
 
 
 def test_connection_configuration_import_has_no_cloud_dependency():

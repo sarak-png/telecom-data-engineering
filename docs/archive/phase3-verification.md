@@ -1,5 +1,11 @@
 # Phase 3 verification — 2026-11-09
 
+**Historical evidence only:** the legacy writer, SQL workflow and setup guide
+were retired during simplification. Filenames and commands below describe the
+earlier implementation on `backup-original`, not executable current guidance.
+The standalone authentication/database-discovery utilities are also retired.
+See the [current SQL index](../sql-index.md) for retained files.
+
 **Status: local implementation verified; live Snowflake integration pending.**
 
 ## Google/Microsoft authentication follow-up
@@ -79,4 +85,4 @@ privileges, row counts in Snowflake, and live transaction behavior remain untest
 5. Run the actual load twice and enable the live test only after approval.
 6. Record cloud results before calling Phase 3 complete. Do not begin Phase 4.
 
-See [setup and execution](../phase3-snowflake.md) for complete commands and limits.
+See the historical setup guide on `backup-original` for complete commands and limits.

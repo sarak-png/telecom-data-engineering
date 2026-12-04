@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import uuid
 
-from .readers import read_source
+from .ingestion import read_source
 from .store import connect, persist
 from .validation import validate
 

@@ -12,7 +12,7 @@ from telecom_pipeline.incremental import (
 )
 from telecom_pipeline.ingestion import load_tra_csv
 from telecom_pipeline.snowflake_config import WAREHOUSE_CONTRACT
-from telecom_pipeline.validation import ValidationError
+from telecom_pipeline.validation import COLUMNS, ValidationError, validate
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def test_new_quarter_delta(observation):
     assert plan.counts == {"NEW": 1, "UNCHANGED": 0, "REVISED": 0, "CONFLICTING_DUPLICATE": 0}
     assert plan.records[0].before is None
     assert plan.records[0].after.key == (2026, 3)
-    assert not plan.requires_approval
+    assert not plan.requires_review
 
 
 def test_unchanged_numeric_formatting_and_column_order(observation):
@@ -45,11 +45,11 @@ def test_unchanged_numeric_formatting_and_column_order(observation):
 
 
 @pytest.mark.parametrize("metric", METRIC_COLUMNS)
-def test_each_metric_is_compared_and_revision_waits(observation, metric):
+def test_each_metric_is_compared_and_revision_requires_review(observation, metric):
     plan = classify_records([observation(**{metric: "100.01"})], [observation()], input_mode="FULL_SNAPSHOT")
     record = plan.records[0]
-    assert plan.status == "WAITING_APPROVAL"
-    assert plan.requires_approval
+    assert plan.status == "REQUIRES_REVIEW"
+    assert plan.requires_review
     assert record.classification == Classification.REVISED
     assert record.changed_metrics == (metric,)
     assert record.before.as_dict()[metric] == Decimal("100")
@@ -60,7 +60,7 @@ def test_each_metric_is_compared_and_revision_waits(observation, metric):
 def test_null_transitions_are_revisions(observation, before, after):
     metric = METRIC_COLUMNS[0]
     plan = classify_records([observation(**{metric: after})], [observation(**{metric: before})], input_mode="FULL_SNAPSHOT")
-    assert plan.status == "WAITING_APPROVAL"
+    assert plan.status == "REQUIRES_REVIEW"
     assert plan.records[0].changed_metrics == (metric,)
     assert (plan.records[0].before.metrics[0] is None) == (before is None)
     assert (plan.records[0].after.metrics[0] is None) == (after is None)
@@ -108,12 +108,12 @@ def test_conflicting_duplicates_reject_batch(observation, second_value):
     assert plan.identical_duplicate_count == 1
 
 
-def test_revision_holds_new_records_in_the_same_batch(observation):
+def test_revision_flags_mixed_new_and_revised_records_for_review(observation):
     plan = classify_records([observation(quarter=1, **{METRIC_COLUMNS[0]: "101"}), observation()],
                             [observation(quarter=1)], input_mode="FULL_SNAPSHOT")
     assert plan.counts["NEW"] == 1
     assert plan.counts["REVISED"] == 1
-    assert plan.status == "WAITING_APPROVAL"
+    assert plan.status == "REQUIRES_REVIEW"
 
 
 def test_same_inputs_produce_same_plan_without_mutation(observation):
@@ -144,12 +144,12 @@ def test_already_accepted_new_record_is_unchanged_on_rerun(observation):
     assert rerun.counts["NEW"] == 0
 
 
-def test_revision_reruns_keep_the_before_version_and_pending_state(observation):
+def test_revision_reruns_keep_the_before_version_and_review_flag(observation):
     accepted = [observation()]
     incoming = [observation(**{METRIC_COLUMNS[0]: "99"})]
     first = classify_records(incoming, accepted, input_mode="FULL_SNAPSHOT")
     assert first == classify_records(incoming, accepted, input_mode="FULL_SNAPSHOT")
-    assert first.status == "WAITING_APPROVAL"
+    assert first.status == "REQUIRES_REVIEW"
     assert accepted[0][METRIC_COLUMNS[0]] == "100.00"
     assert first.records[0].before.payload_hash != first.records[0].after.payload_hash
 
@@ -207,7 +207,7 @@ def test_replay_of_older_observation_requires_revision_review(observation):
     current = observation(**{METRIC_COLUMNS[0]: "101"})
     older = observation()
     plan = classify_records([older], [current], input_mode="FULL_SNAPSHOT")
-    assert plan.status == "WAITING_APPROVAL"
+    assert plan.status == "REQUIRES_REVIEW"
     assert plan.records[0].before.metrics[0] == Decimal("101")
     assert plan.records[0].after.metrics[0] == Decimal("100")
 
@@ -266,7 +266,7 @@ def test_large_decimal_precision_survives_small_decimal_context(observation):
     with localcontext() as context:
         context.prec = 3
         plan = classify_records([new], [old], input_mode="FULL_SNAPSHOT")
-        assert plan.status == "WAITING_APPROVAL"
+        assert plan.status == "REQUIRES_REVIEW"
         assert plan.records[0].changed_metrics == (metric,)
         assert plan.records[0].before.payload_hash != plan.records[0].after.payload_hash
 
@@ -276,7 +276,7 @@ def test_source_precision_change_is_detected_even_if_float_projection_matches(ob
     assert float(first) == float(second)
     plan = classify_records([observation(**{METRIC_COLUMNS[0]: second})],
                             [observation(**{METRIC_COLUMNS[0]: first})], input_mode="FULL_SNAPSHOT")
-    assert plan.status == "WAITING_APPROVAL"
+    assert plan.status == "REQUIRES_REVIEW"
 
 
 def test_decimal_signed_zero_and_insignificant_zeros_hash_identically(observation):
@@ -325,3 +325,74 @@ def test_classifier_uses_no_connection_or_sql(monkeypatch, observation):
     monkeypatch.setattr(socket, "create_connection", forbidden)
     monkeypatch.setattr(snowflake_config, "connect", forbidden)
     assert classify_records([observation()], input_mode="QUARTER_DELTA").status == "READY"
+
+
+@pytest.mark.parametrize("year,valid", [(1, False), (1899, False), (1900, True),
+                                       (2100, True), (2101, False), (9999, False)])
+def test_shared_year_limits_for_source_records_and_declared_scope(observation, year, valid):
+    raw = {source: observation(year=year)[target] for source, target in COLUMN_MAPPING}
+    frame = pd.DataFrame([raw], columns=COLUMNS)
+    if valid:
+        records, _ = validate(frame)
+        canonical = canonicalize_record(raw)
+        assert canonical.key == (year, 2)
+        assert canonicalize_record(records[0]) == canonical
+        plan = classify_records([raw], input_mode="QUARTER_DELTA", declared_periods=[(year, 2)])
+        assert plan.status == "READY"
+    else:
+        for operation in (lambda: validate(frame), lambda: canonicalize_record(raw),
+                          lambda: classify_records([observation()], input_mode="QUARTER_DELTA",
+                                                   declared_periods=[(year, 2)])):
+            with pytest.raises(ValidationError, match="outside 1900..2100"):
+                operation()
+
+
+@pytest.mark.parametrize("quarter,valid", [(0, False), (1, True), (4, True),
+                                          (5, False), ("2.5", False), (None, False)])
+def test_shared_quarter_rules(observation, quarter, valid):
+    raw = {source: observation(quarter=quarter)[target] for source, target in COLUMN_MAPPING}
+    frame = pd.DataFrame([raw], columns=COLUMNS)
+    if valid:
+        records, _ = validate(frame)
+        assert canonicalize_record(records[0]) == canonicalize_record(raw)
+    else:
+        with pytest.raises(ValidationError):
+            validate(frame)
+        with pytest.raises(ValidationError):
+            canonicalize_record(raw)
+
+
+@pytest.mark.parametrize("value", ["0", "0.000", " 1,234.500 ",
+                                   "123456789012345678901234567890.000001"])
+def test_shared_numeric_parsing_retains_exact_source_values(observation, value):
+    row = observation(**{METRIC_COLUMNS[0]: value})
+    raw = {source: row[target] for source, target in COLUMN_MAPPING}
+    with localcontext() as context:
+        context.prec = 3
+        records, _ = validate(pd.DataFrame([raw], columns=COLUMNS))
+        canonical = canonicalize_record(raw)
+        assert canonical.metrics[0] == Decimal(value.strip().replace(",", ""))
+        assert canonicalize_record(records[0]).payload_hash == canonical.payload_hash
+
+
+@pytest.mark.parametrize("value,source_valid,canonical_valid", [
+    (1.5, True, False), (float("nan"), True, False),
+    (Decimal("1E+3"), False, True), (Decimal("-0"), False, True),
+])
+def test_shared_helpers_preserve_distinct_input_boundaries(observation, value,
+                                                           source_valid, canonical_valid):
+    row = observation(**{METRIC_COLUMNS[0]: value})
+    raw = {source: row[target] for source, target in COLUMN_MAPPING}
+    frame = pd.DataFrame([raw], columns=COLUMNS)
+    if source_valid:
+        records, _ = validate(frame)
+        expected = None if pd.isna(value) else str(value)
+        assert records[0][COLUMNS[2]] == expected
+    else:
+        with pytest.raises(ValidationError):
+            validate(frame)
+    if canonical_valid:
+        assert canonicalize_record(row).metrics[0] == value
+    else:
+        with pytest.raises(ValidationError):
+            canonicalize_record(row)

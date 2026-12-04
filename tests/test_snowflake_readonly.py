@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from telecom_pipeline.batch_control import BatchRegistry
 from telecom_pipeline.incremental import METRIC_COLUMNS, COLUMN_MAPPING
 from telecom_pipeline import readonly_dry_run, snowflake_readonly
 from telecom_pipeline.snowflake_readonly import (
@@ -211,11 +210,12 @@ def test_mixed_new_unchanged_revised_and_null_transitions(tmp_path):
     conn = MockConnection([warehouse_row(1), warehouse_row(2)])
     report = readonly_dry_run.dry_run(path, input_mode="FULL_SNAPSHOT", connector=lambda: conn)
     assert report["counts"] == {"NEW": 1, "UNCHANGED": 1, "REVISED": 1, "CONFLICTING_DUPLICATE": 0}
-    assert report["classification_status"] == "WAITING_APPROVAL"
-    assert report["requires_approval"]
+    assert report["classification_status"] == "REQUIRES_REVIEW"
+    assert report["requires_review"]
     assert report["comparison_representation"] == COMPARISON_VERSION
     assert report["warehouse_writes"] is False
-    assert report["batch_id"] is None
+    assert "batch_id" not in report
+    assert "registry_status" not in report
     assert report["revisions"][0]["changed_metrics"] == (METRIC_COLUMNS[0],)
 
 
@@ -262,26 +262,6 @@ def test_conflicting_input_reported_without_publication(tmp_path):
     assert report["classification_status"] == "REJECTED_CONFLICT"
 
 
-def test_optional_registry_idempotent_and_never_approves_or_starts(tmp_path, monkeypatch):
-    path = csv_file(tmp_path, [source_row(**{METRIC_COLUMNS[0]: None})])
-    database = tmp_path / "readonly.sqlite3"
-    def forbidden(*args, **kwargs):
-        pytest.fail("Dry run attempted to start/approve/publish")
-    for method in ("decide", "start", "prepare_publication", "complete_offline"):
-        monkeypatch.setattr(BatchRegistry, method, forbidden)
-    def run(value=100.0):
-        return readonly_dry_run.dry_run(path, input_mode="QUARTER_DELTA", registry_path=database,
-            connector=lambda: MockConnection([warehouse_row(**{METRIC_COLUMNS[0]: value})]))
-    first, second, changed = run(), run(), run(101.0)
-    assert first["batch_id"] == second["batch_id"]
-    assert first["batch_id"] != changed["batch_id"]
-    assert first["registry_status"] == "WAITING_APPROVAL"
-    with BatchRegistry(database) as registry:
-        assert len(registry.history(first["batch_id"])) == 1
-        revision = registry.revisions(first["batch_id"])[0]
-        assert registry.decisions(revision["revision_id"]) == []
-        assert registry.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 0
-        assert registry.batch(first["batch_id"])["policy_version"].startswith("READ_ONLY_FLOAT_TEXT_V1:snapshot:")
 
 
 def test_bad_csv_rejected_before_connection(tmp_path):
@@ -293,15 +273,14 @@ def test_bad_csv_rejected_before_connection(tmp_path):
         readonly_dry_run.dry_run(path, input_mode="QUARTER_DELTA", connector=forbidden)
 
 
-def test_actual_tra_csv_against_mocked_binary_float_snapshot(tmp_path):
-    from telecom_pipeline.readers import read_source
+def test_actual_tra_csv_against_mocked_binary_float_snapshot():
+    from telecom_pipeline.ingestion import read_source
     from telecom_pipeline.incremental import canonicalize_record
     source = Path(__file__).resolve().parents[1] / "data/raw/tra-open-data-traffic.csv"
     before = hashlib.sha256(source.read_bytes()).hexdigest()
     records = [canonicalize_record(row) for row in read_source(source).data.to_dict(orient="records")]
     rows = [(r.year, r.quarter, *(None if v is None else float(v) for v in r.metrics)) for r in records]
-    report = readonly_dry_run.dry_run(source, input_mode="FULL_SNAPSHOT", connector=lambda: MockConnection(rows),
-                                      registry_path=tmp_path / "dry-run.sqlite3")
+    report = readonly_dry_run.dry_run(source, input_mode="FULL_SNAPSHOT", connector=lambda: MockConnection(rows))
     assert report["counts"]["UNCHANGED"] == 66
     assert report["counts"]["REVISED"] == 0
     assert report["warehouse_rows"] == report["source_rows"] == 66

@@ -9,7 +9,7 @@ import pytest
 
 from telecom_pipeline import pipeline
 from telecom_pipeline.ingestion import SourceFormatError
-from telecom_pipeline.readers import read_source
+from telecom_pipeline.ingestion import read_source
 from telecom_pipeline.validation import COLUMNS, ValidationError, validate
 
 

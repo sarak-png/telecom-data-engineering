@@ -2,25 +2,22 @@
 import argparse
 import json
 from pathlib import Path
-import sqlite3
 import sys
 
-from .batch_control import BatchRegistry
 from .incremental import InputMode, canonicalize_record, classify_records
-from .readers import read_source
+from .ingestion import read_source
 from .snowflake_config import WAREHOUSE_CONTRACT
 from .snowflake_readonly import (
     COMPARISON_VERSION, TABLE, ReadOnlyError, fetch_quarterly_records,
 )
 
 
-def dry_run(path, *, input_mode, connector=None, allow_live=False, registry_path=None,
+def dry_run(path, *, input_mode, connector=None, allow_live=False,
             encoding="utf-8-sig", declared_periods=None, environ=None):
     """Read immutable CSV bytes through existing reader, then one warehouse SELECT.
 
-    Optional persistence registers only a diagnostic plan. No attempt is started,
-    approved or completed. A warehouse snapshot hash isolates observation plans
-    from other observations and exact-source offline approval contexts.
+    Reports revised periods for manual review. No approval state or publication
+    action is recorded; local ingestion history is managed separately.
     """
     if connector is None and not allow_live:
         raise ReadOnlyError("LIVE_READ_OPT_IN_REQUIRED")
@@ -47,20 +44,13 @@ def dry_run(path, *, input_mode, connector=None, allow_live=False, registry_path
                            "UNCHANGED is representation equality, not proof of original source equality.",
         "classification_status": plan.status, "counts": plan.counts,
         "identical_duplicate_count": plan.identical_duplicate_count,
-        "requires_approval": plan.requires_approval,
+        "requires_review": plan.requires_review,
         "missing_accepted_periods": plan.missing_accepted_periods,
         "missing_declared_periods": plan.missing_declared_periods,
         "unexpected_periods": plan.unexpected_periods, "calendar_gaps": plan.calendar_gaps,
         "revisions": [{"year": row.key[0], "quarter": row.key[1], "changed_metrics": row.changed_metrics}
-                      for row in plan.records if row.requires_approval],
-        "batch_id": None, "registry_status": None,
+                      for row in plan.records if row.requires_review],
     }
-    if registry_path is not None:
-        with BatchRegistry(registry_path) as registry:
-            batch_id = registry.register(incoming, snapshot.records,
-                source_sha256=source.inspection["sha256"], input_mode=mode, declared_periods=declared,
-                policy_version=f"READ_ONLY_{COMPARISON_VERSION}:snapshot:{snapshot.sha256}")
-            report.update(batch_id=batch_id, registry_status=registry.batch(batch_id)["status"])
     return report
 
 
@@ -69,7 +59,6 @@ def main(argv=None):
     parser.add_argument("path", type=Path, help="Existing TRA or plain nine-column CSV")
     parser.add_argument("--input-mode", required=True, choices=[mode.value for mode in InputMode])
     parser.add_argument("--live-read-only", action="store_true", help="Explicitly permit one live SELECT")
-    parser.add_argument("--registry", type=Path, help="Optional dedicated local dry-run SQLite registry")
     parser.add_argument("--encoding", default="utf-8-sig")
     parser.add_argument("--diagnostics", action="store_true",
                         help="Include sanitized failure stage and probable cause in error JSON")
@@ -80,7 +69,7 @@ def main(argv=None):
     diagnostics = None
     try:
         report = dry_run(args.path, input_mode=args.input_mode, allow_live=True,
-                         registry_path=args.registry, encoding=args.encoding)
+                         encoding=args.encoding)
         print(json.dumps(report, ensure_ascii=True, indent=2))
         return 2 if report["classification_status"].startswith("REJECTED_") else 0
     except KeyboardInterrupt:
@@ -92,8 +81,6 @@ def main(argv=None):
         code = "INVALID_INPUT_OR_CONFIGURATION"
     except OSError:
         code = "LOCAL_FILE_ERROR"
-    except sqlite3.Error:
-        code = "REGISTRY_ERROR"
     except Exception:
         code = "DRY_RUN_FAILED"
     error_report = {"status": "ERROR", "error_code": code}

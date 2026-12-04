@@ -53,6 +53,17 @@ The Python pipeline handles:
 - Data normalization and transformation.
 - Source tracking and local batch history.
 
+Local transformations use the current warehouse column names in `staging` and
+`analytics` business projections while retaining exact Decimal values and NULLs.
+File/row lineage is separate; warehouse execution metadata and FLOAT conversion
+remain deferred. See the [transformation guide](docs/local-preparation.md).
+
+Essential FLOAT diagnostics live in `precision.py`; the existing
+`float_validation` CLI remains available. Diagnostics distinguish exact source
+comparisons from binary64 projection checks, without tolerances or source-value
+recovery. Connection configuration and sanitized SELECT diagnostics replace the
+retired standalone authentication/database-discovery utilities.
+
 ## Snowflake Data Warehouse
 
 The warehouse is organized into three layers:
@@ -78,7 +89,11 @@ Each record is classified as:
 - **REVISED:** An existing record with updated values.
 - **CONFLICTING_DUPLICATE:** Multiple conflicting records for the same period.
 
-SQLite is used to track local batches and revision decisions. Incremental publication plans are generated offline, while Snowflake comparisons use read-only access.
+SQLite tracks simple local ingestion history and deduplicated observations.
+Incremental comparisons report revised quarters and changed metrics for manual
+review using `REQUIRES_REVIEW`; there is no approval registry or publication
+planner. Snowflake comparisons are read-only. The retired framework remains
+available on the local `backup-original` branch.
 
 ## Project Structure
 
@@ -124,7 +139,7 @@ python -m telecom_pipeline.pipeline data/raw/tra-open-data-traffic.csv
 - 66 quarterly records processed.
 - 84 missing metric values identified and preserved.
 - No duplicate period keys in the historical dataset.
-- 363 automated offline tests passed in the last recorded full test run.
+- 301 retained offline tests passed on 2026-12-05 in `telecom_de`. All Snowflake connections in tests are mocked.
 
 The synthetic incremental test can be run without the original dataset:
 
@@ -133,6 +148,14 @@ python -m pytest tests/test_incremental_fixture.py -q
 ```
 
 Some tests require the original historical CSV.
+
+Run all retained offline tests (Snowflake connections are mocked):
+
+```bash
+python -m pytest tests -q -p no:cacheprovider
+```
+
+Python provides no Snowflake writer. Warehouse loading remains a manual SQL workflow.
 
 ## Future Improvements
 

@@ -7,11 +7,10 @@ or pandas.NA. Binary floats are rejected because their original source precision
 cannot be recovered for canonical change detection.
 
 Plans are immutable, deterministic observations. READY means classification
-passed, WAITING_APPROVAL holds the whole batch, and REJECTED_* reports conflicts
-or scope issues. This module provides no publication or approval application API.
+passed, REQUIRES_REVIEW flags revised records, and REJECTED_* reports conflicts
+or scope issues. This module provides no warehouse write API.
 declared_periods optionally checks an exact input key set. When omitted, the
-input keys supply the observed scope. Publication freshness and approval/audit
-persistence belong to later integration.
+input keys supply the observed scope. The result is a diagnostic comparison, not a warehouse execution checkpoint.
 """
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -20,10 +19,8 @@ from enum import Enum
 import hashlib
 import json
 
-from pandas import NA
-
 from .snowflake_config import WAREHOUSE_CONTRACT
-from .validation import NUMBER, ValidationError
+from .validation import ValidationError, parse_number, parse_period
 
 
 DATASET_ID = "oman_tra_traffic"
@@ -46,35 +43,6 @@ class Classification(str, Enum):
     CONFLICTING_DUPLICATE = "CONFLICTING_DUPLICATE"
 
 
-def _number(value, column):
-    if value is None or value is NA:
-        return None
-    if isinstance(value, Decimal):
-        number = value
-    elif isinstance(value, (str, int)) and not isinstance(value, bool):
-        text = str(value).strip()
-        if not text:
-            return None
-        if not NUMBER.fullmatch(text):
-            raise ValidationError(f"{column} must be a finite nonnegative decimal")
-        number = Decimal(text.replace(",", ""))
-    else:
-        raise ValidationError(f"{column} requires source text, int, or Decimal; binary floats are unsupported")
-    if not number.is_finite() or number < 0:
-        raise ValidationError(f"{column} must be a finite nonnegative decimal")
-    return number
-
-
-def _period(year, quarter):
-    parsed = []
-    for column, value, upper in (("YEAR", year, 9999), ("QUARTER", quarter, 4)):
-        number = _number(value, column)
-        if number is None or number != number.to_integral_value() or not 1 <= number <= upper:
-            raise ValidationError(f"{column} must be a required integer between 1 and {upper}")
-        parsed.append(int(number))
-    return tuple(parsed)
-
-
 def _decimal_text(value):
     if value is None:
         return None
@@ -91,10 +59,10 @@ class CanonicalRecord:
     metrics: tuple[Decimal | None, ...]
 
     def __post_init__(self):
-        year, quarter = _period(self.year, self.quarter)
+        year, quarter = parse_period(self.year, self.quarter)
         if len(self.metrics) != len(METRIC_COLUMNS):
             raise ValidationError("A quarterly observation requires all seven metrics")
-        metrics = tuple(_number(value, name) for name, value in zip(METRIC_COLUMNS, self.metrics))
+        metrics = tuple(parse_number(value, name) for name, value in zip(METRIC_COLUMNS, self.metrics))
         object.__setattr__(self, "year", year)
         object.__setattr__(self, "quarter", quarter)
         object.__setattr__(self, "metrics", metrics)
@@ -146,7 +114,7 @@ class ClassifiedRecord:
         return self.candidates[0] if len(self.candidates) == 1 else None
 
     @property
-    def requires_approval(self):
+    def requires_review(self):
         return self.classification == Classification.REVISED
 
 
@@ -167,8 +135,8 @@ class ClassificationPlan:
         return {kind.value: sum(record.classification == kind for record in self.records) for kind in Classification}
 
     @property
-    def requires_approval(self):
-        return any(record.requires_approval for record in self.records)
+    def requires_review(self):
+        return any(record.requires_review for record in self.records)
 
     @property
     def status(self):
@@ -176,8 +144,8 @@ class ClassificationPlan:
             return "REJECTED_CONFLICT"
         if self.missing_accepted_periods or self.missing_declared_periods or self.unexpected_periods or self.calendar_gaps:
             return "REJECTED_SCOPE"
-        if self.requires_approval:
-            return "WAITING_APPROVAL"
+        if self.requires_review:
+            return "REQUIRES_REVIEW"
         return "READY"
 
 
@@ -239,7 +207,7 @@ def classify_records(
         for key in declared_periods:
             if not isinstance(key, (tuple, list)) or len(key) != 2:
                 raise ValidationError("Declared periods must be YEAR/QUARTER pairs")
-            scope.append(_period(*key))
+            scope.append(parse_period(*key))
         normalized_scope = tuple(scope)
         if len(set(normalized_scope)) != len(normalized_scope):
             raise ValidationError("Declared scope contains duplicate periods")

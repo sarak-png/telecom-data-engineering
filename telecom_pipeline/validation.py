@@ -1,5 +1,5 @@
 """Observed TRA traffic schema and lossless numeric validation."""
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import re
 
 import pandas as pd
@@ -12,10 +12,48 @@ COLUMNS = (
     "Mobile Broadband Consumption Million Gb", "International Internet Capacity Mbps",
 )
 NUMBER = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?\Z")
+PERIOD_LIMITS = {"YEAR": (1900, 2100), "QUARTER": (1, 4)}
 
 
 class ValidationError(ValueError):
     """An entire batch is rejected on invalid schema or values."""
+
+
+def parse_number(value, column):
+    """Parse exact canonical values; callers retain source-specific input handling."""
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, Decimal):
+        number = value
+    elif isinstance(value, (str, int)) and not isinstance(value, bool):
+        text = str(value).strip()
+        if not text:
+            return None
+        if not NUMBER.fullmatch(text):
+            raise ValidationError(f"{column} must be a finite nonnegative decimal")
+        number = Decimal(text.replace(",", ""))
+    else:
+        raise ValidationError(f"{column} requires source text, int, or Decimal; binary floats are unsupported")
+    if not number.is_finite() or number < 0:
+        raise ValidationError(f"{column} must be a finite nonnegative decimal")
+    return number
+
+
+def validate_period(number, column):
+    """Check one parsed key against the documented project period limits."""
+    lower, upper = PERIOD_LIMITS[column.upper()]
+    if number is None:
+        raise ValidationError(f"{column} is required")
+    if number != number.to_integral_value():
+        raise ValidationError(f"{column} must be integral")
+    if not lower <= number <= upper:
+        raise ValidationError(f"{column} outside {lower}..{upper}")
+    return int(number)
+
+
+def parse_period(year, quarter):
+    return tuple(validate_period(parse_number(value, column), column)
+                 for column, value in (("YEAR", year), ("QUARTER", quarter)))
 
 
 def validate(frame: pd.DataFrame) -> tuple[list[dict], dict]:
@@ -35,19 +73,16 @@ def validate(frame: pd.DataFrame) -> tuple[list[dict], dict]:
                     raise ValidationError(f"Record {index}: {column} is required")
                 record[column] = None
                 continue
-            text = str(value).strip()
             try:
-                if not NUMBER.fullmatch(text):
-                    raise InvalidOperation
-                number = Decimal(text.replace(",", ""))
-            except InvalidOperation as exc:
+                # Source frames retain their existing text and missing-cell rules.
+                number = parse_number(str(value).strip(), column)
+            except ValidationError as exc:
                 raise ValidationError(f"Record {index}: {column} must be a finite nonnegative number") from exc
             if column in COLUMNS[:2]:
-                if number != number.to_integral_value():
-                    raise ValidationError(f"Record {index}: {column} must be integral")
-                lower, upper = (1900, 2100) if column == "Year" else (1, 4)
-                if not lower <= number <= upper:
-                    raise ValidationError(f"Record {index}: {column} outside {lower}..{upper}")
+                try:
+                    validate_period(number, column)
+                except ValidationError as exc:
+                    raise ValidationError(f"Record {index}: {exc}") from exc
             # Fixed decimal text avoids binary-float rounding and equates 1 / 1.00.
             record[column] = format(number, "f").rstrip("0").rstrip(".") if "." in format(number, "f") else format(number, "f")
         key = (record["Year"], record["Quarter"])

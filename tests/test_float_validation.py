@@ -11,10 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from telecom_pipeline import float_validation, snowflake_config
-from telecom_pipeline.float_validation import validate_conversion
+from telecom_pipeline import float_validation, precision, snowflake_config
+from telecom_pipeline.precision import validate_conversion
 from telecom_pipeline.incremental import COLUMN_MAPPING, canonicalize_record
-from telecom_pipeline.readers import read_source
+from telecom_pipeline.ingestion import read_source
 from telecom_pipeline.snowflake_readonly import READ_COLUMNS, SELECT_QUARTERLY, ReadOnlyError
 
 
@@ -130,8 +130,8 @@ def test_explicit_live_opt_in_is_required(monkeypatch, capsys):
 def test_cli_with_mocked_reader_reports_review_exit_code(tmp_path, monkeypatch, capsys):
     path = synthetic_source(tmp_path, "1")
     monkeypatch.setenv("SNOWFLAKE_ROLE", "TELECOM_READONLY")
-    original_fetch = float_validation.fetch_quarterly_records
-    monkeypatch.setattr(float_validation, "fetch_quarterly_records",
+    original_fetch = precision.fetch_quarterly_records
+    monkeypatch.setattr(precision, "fetch_quarterly_records",
         lambda **options: original_fetch(connector=lambda: mock_connection([])))
     assert float_validation.main([str(path), "--live-read-only"]) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "REQUIRES_REVIEW"
@@ -141,8 +141,8 @@ def test_cli_connection_errors_are_sanitized(monkeypatch, capsys):
     def fail(*args, **kwargs):
         raise RuntimeError("secret-token private-user private-account")
     monkeypatch.setenv("SNOWFLAKE_ROLE", "TELECOM_READONLY")
-    original_fetch = float_validation.fetch_quarterly_records
-    monkeypatch.setattr(float_validation, "fetch_quarterly_records",
+    original_fetch = precision.fetch_quarterly_records
+    monkeypatch.setattr(precision, "fetch_quarterly_records",
         lambda **options: original_fetch(connector=fail))
     assert float_validation.main([str(SOURCE), "--live-read-only", "--diagnostics"]) == 1
     output = capsys.readouterr()
@@ -164,10 +164,10 @@ def test_malformed_input_fails_before_reading_warehouse(tmp_path):
 
 def test_same_snapshot_has_deterministic_report(tmp_path):
     path = synthetic_source(tmp_path, "0.1")
-    snapshot = float_validation.fetch_quarterly_records(
+    snapshot = precision.fetch_quarterly_records(
         connector=lambda: mock_connection([(2026, 1, 0.1, *([1.0] * 6))]))
     source = read_source(path)
-    assert float_validation.compare_snapshot(source, snapshot) == float_validation.compare_snapshot(source, snapshot)
+    assert precision.compare_snapshot(source, snapshot) == precision.compare_snapshot(source, snapshot)
 
 
 @pytest.mark.parametrize("arguments,expected_exit", [([], 1), (["--help"], 0)])

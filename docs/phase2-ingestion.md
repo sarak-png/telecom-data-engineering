@@ -126,8 +126,9 @@ python -c "import sqlite3; c=sqlite3.connect('data/ingestion/ingestion.sqlite3')
 
 ## Modules
 
-- `ingestion.py`: Phase 1 reader; now also exposes a byte-snapshot parser.
-- `readers.py`: format dispatch and strict CSV/Excel layout handling.
+- `ingestion.py`: TRA bilingual CSV parsing, plain CSV/XLSX dispatch, strict
+  layout handling, source hashing, and byte-snapshot parsing via `read_source`,
+  `load_tra_csv`, and `parse_tra_csv`.
 - `validation.py`: schema, null/numeric/business checks, duplicate handling.
 - `store.py`: SQLite tables and transactional record persistence.
 - `pipeline.py`: orchestration, batch lifecycle, logging, and CLI.

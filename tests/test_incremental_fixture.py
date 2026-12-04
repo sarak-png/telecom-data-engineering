@@ -11,7 +11,7 @@ import pytest
 
 from telecom_pipeline.incremental import Classification, classify_records
 from telecom_pipeline.ingestion import load_tra_csv
-from telecom_pipeline.readers import read_source
+from telecom_pipeline.ingestion import read_source
 from telecom_pipeline import snowflake_config
 
 
@@ -74,8 +74,8 @@ def test_synthetic_fixture_classifications_and_safe_rerun(mode, synthetic_wareho
     assert revision.before.metrics[4] is revision.after.metrics[4] is None
     assert by_key[(2026, 1)].after.metrics[3] is None
     assert by_key[(2026, 3)].before is None
-    assert plan.status == "WAITING_APPROVAL"
-    assert plan.requires_approval
+    assert plan.status == "REQUIRES_REVIEW"
+    assert plan.requires_review
     assert plan.calendar_gaps == ()
     assert plan.input_row_count == 3
     assert plan.identical_duplicate_count == 0

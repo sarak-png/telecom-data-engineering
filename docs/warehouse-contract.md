@@ -53,44 +53,39 @@ retain their established meaning throughout the documented mapping.
 local metadata. Existing environment-variable requirements and explicit database
 overrides keep their established behavior.
 
-The Snowflake loader's default database now comes from that contract. Its offline
-plan displays the five confirmed objects, contract version, and the legacy
-executor's adaptation status. Confirmed object names in the plan always come
-from the canonical contract. They describe the current project warehouse and
-provide review context for future adapter work.
-
-`.env.example` points to the canonical contract. Connection settings select a
-session account/database/role, while adapting the historical executor requires
-separate schema and behavior work. Its existing SQL, row representations, and
-approval checks retain their original behavior in this Step 1 change.
+`.env.example` points to the canonical contract. Connection settings retain
+existing authentication and identifier checks. The fixed SELECT verifies fact
+access; the separate database-discovery utility is retired. Python warehouse
+workflows are read-only; the legacy writer is retired.
 
 The source validator's `COLUMNS` tuple remains the original CSV format contract.
-The local transformation's long metric aliases and Decimal outputs retain their
-existing export interface. Tests check their relationship to the warehouse
-mapping and document the remaining representation differences.
+The local transformer now uses the confirmed short metric aliases and returns
+`staging` and `analytics` business-row lists with Python integers, exact Decimal
+metrics, dates and None. STAGING has nine business columns; Analytics has those
+nine plus QUARTER_START_DATE. Its three execution-lineage columns are explicitly
+deferred to approved warehouse execution. File/row lineage stays separate from
+table rows. This is an offline preparation format, not a complete load payload.
 
-## Legacy reference inventory and unresolved mismatches
+## Retired objects and remaining integration limits
 
-| Reference | Locations | Why it needs adapter or migration work |
-| --- | --- | --- |
-| RAW.TRA_TRAFFIC | sql/001_bootstrap.sql, sql/002_merge_raw.sql, sql/003_monitoring.sql, sql/004_staging_preview.sql, snowflake_loader.py | Fourteen columns include RECORD_HASH, SOURCE_SHA256, SOURCE_ROW_NUMBER, FIRST_BATCH_ID, and LOADED_AT. Confirmed RAW.TRA_TRAFFIC_SOURCE contains nine source values. File-scoped MERGE and verification depend on those five metadata fields. |
-| STAGING.TRA_TRAFFIC | sql/001_bootstrap.sql, sql/005_mart_preview.sql | Long metric aliases, NUMBER(38,6), and hash/batch/time fields differ from the supplied nine-column FLOAT-based TRA_TRAFFIC_CLEAN schema. |
-| MART.FACT_TELECOM_QUARTERLY | sql/001_bootstrap.sql | Long metric aliases, fixed-point types, and different lineage fields prevent a schema-only substitution to the ANALYTICS fact. |
-| OPS.INGESTION_BATCHES | sql/001_bootstrap.sql, sql/003_monitoring.sql, snowflake_loader.py | Audit inserts/updates require a separate table absent from the five confirmed objects. Batch-audit placement needs a later design decision. |
-| Legacy RAW/OPS executor tests | tests/test_snowflake.py, tests/test_snowflake_live.py | Mock and live tests exercise the historical adapter. The live test targets the metadata-enriched RAW path through that adapter. |
-| Local transformation representation | telecom_pipeline/transformation.py, tests/test_transformation.py | Output uses long aliases, Decimal metrics, source hashes, and a `mart` export key. It needs a reviewed adapter to the actual short-name FLOAT schema. |
-| Historical documentation | docs/phase3-snowflake.md, docs/phase3-verification.md, docs/analytics-layer-proposal.md, docs/tra-source-inspection.md | Retains the earlier architectural proposals and validation chronology. Use this contract for current object identification. |
+The contract's `legacy_objects` entries remain unchanged as historical metadata.
+RAW.TRA_TRAFFIC, STAGING.TRA_TRAFFIC, MART.FACT_TELECOM_QUARTERLY and
+OPS.INGESTION_BATCHES have no automatic replacements. Their earlier writer,
+SQL workflow and live-write test were removed from this branch and remain on
+`backup-original`. No warehouse object was changed or dropped by retiring local files.
 
-The explanatory legacy mention in sql/006_create_raw_tra_traffic_source.sql
-remains historical context. The synthetic TELECOM_DE database identifier in
-tests/test_snowflake.py exercises legacy rendering and connection-independent
-behavior. The TELECOM_DE_PORTFOLIO application string is telemetry metadata.
-The Conda environment name `telecom_de` continues to identify the local runtime.
+The current RAW table has nine source columns, not the earlier fourteen-column
+metadata-enriched layout. The transformer uses current aliases and Decimal
+business projections, with file lineage outside the table rows. Warehouse FLOAT
+conversion and three Analytics execution-lineage fields remain deferred.
+Current-contract STAGING creation/loading also remains a separate phase.
 
-Each incompatible legacy object has `automatic_replacement` set to JSON null
-and a reason in the contract. Each entry records the adapter work required.
-Plain text substitution cannot supply the missing lineage fields,
-reconcile changed numeric representations, or choose an audit-storage design.
+`tests/test_snowflake.py` now tests shared authentication, identifier security,
+CUSTOMERS protection and credential handling only. Current-contract
+DDL and views are checked as source text in `tests/test_warehouse_contract.py`.
+Historical SQL rationale remains in the [SQL index](sql-index.md) and
+[Analytics review](analytics-sql-review.md). No compatibility adapter or new writer
+was introduced.
 
 ## Historical baseline
 
@@ -109,23 +104,20 @@ Incremental processing and scheduling remain future work.
 `tests/test_warehouse_contract.py` checks the exact five-object set, the complete
 nine-column mapping, STAGING DESCRIBE metadata, verified RAW/fact metadata,
 view projection names, evidence gaps, and the historical source fingerprint and
-NULL counts. It also exercises the default offline plan with cloud execution
-replaced by a failing sentinel. SQL files are inspected as text.
+NULL counts. SQL files are inspected as text; no writer-plan test remains.
 
 The historical CREATE scripts use VARCHAR and TIMESTAMP_TZ without explicit
 parameters. Their text checks normalize those declarations to the explicit
 VARCHAR(16777216) and TIMESTAMP_TZ(9) values supplied by the verified DESCRIBE
 results. Contract values retain the full precision and length information.
 
-For this request, run the contract and other connection-independent tests with
-pytest caching disabled and a fresh project-local temporary directory. Exclude
-`tests/test_pipeline.py`, which executes SQLite SQL, and the opt-in Snowflake live
-test to respect the requested execution scope. The legacy Snowflake unit tests
-use in-memory fakes to examine SQL strings.
+Run the retained offline contract, ingestion, transformation and connection tests
+with pytest caching disabled. All connections in these tests are mocked. The
+legacy live-write test has been retired; no separate exclusion is required.
 
 ```powershell
 conda activate telecom_de
-python -m pytest tests/test_warehouse_contract.py tests/test_ingestion.py tests/test_transformation.py tests/test_auth_check.py tests/test_snowflake.py -q -p no:cacheprovider --basetemp data/ingestion/contract-tests-NEW-UNUSED-DIRECTORY
+python -m pytest tests/test_warehouse_contract.py tests/test_ingestion.py tests/test_transformation.py tests/test_snowflake.py -q -p no:cacheprovider --basetemp data/ingestion/contract-tests-NEW-UNUSED-DIRECTORY
 ```
 
 Choose a fresh temporary path for each run because pytest may clean an existing

@@ -1,4 +1,52 @@
-# Local pipeline preparation — 2026-11-09
+# Local transformation preparation
+
+## Current version 2
+
+Run from the repository root in `telecom_de`:
+
+```powershell
+python -m telecom_pipeline.transformation data/raw/tra-open-data-traffic.csv
+python -m telecom_pipeline.transformation data/raw/tra-open-data-traffic.csv --output data/processed/tra-local-v2.json
+```
+
+`transform(frame, source_sha256)` now returns a report dictionary rather than a
+pair of DataFrames plus quality results. `build(source)` adds inspection metadata.
+Both use `staging` and `analytics` lists with the confirmed short column aliases.
+STAGING has nine business fields; Analytics adds QUARTER_START_DATE for ten.
+YEAR/QUARTER are Python integers, metrics are exact Decimal values or None, and
+quarter dates are Python dates. JSON retains Decimal strings, ISO dates and nulls.
+The old `mart` key and `mart_rows` CLI count are replaced by `analytics` and
+`analytics_rows`; the CLI command itself is unchanged.
+
+The obsolete NUMBER(38,6) limit and `warehouse_decimal()` helper are removed.
+Shared validation still rejects malformed, negative and nonfinite source values.
+More than six fractional digits or 32 integral digits are no longer rejected
+solely for that legacy type. This does not certify FLOAT range or precision:
+no FLOAT conversion, tolerance or warehouse write occurs here.
+
+Source SHA-256 remains in the report. A separate `lineage` list links YEAR/QUARTER
+to the first source data-row ordinal and its unchanged hash formula
+`SHA256(source_sha256 + ':' + ordinal)`. Identical duplicates retain the first
+ordinal; conflicting periods reject the snapshot. No extra metadata fields are
+inserted into the nine-column STAGING projection.
+
+`warehouse_lineage` identifies the planned STAGING source table and explicitly
+lists deferred fact fields: SOURCE_TABLE, ANALYTICS_BATCH_ID and
+ANALYTICS_LOADED_AT. These must be supplied by an approved warehouse execution,
+not fabricated by offline preparation. The Analytics business projection alone
+is **not a complete thirteen-column load payload**. The original raw file,
+current-contract SQL and historical load evidence remain unchanged. The legacy
+writer and its obsolete SQL are retired and recoverable from `backup-original`.
+
+Identical version-2 exports remain reusable. A version-1 export has a different
+schema/version and cannot be overwritten: choose a new output filename.
+Source-directory protection and existing output-conflict handling still apply.
+
+## Historical version-1 preparation (2026-11-09)
+
+The following commands, structures and results describe the earlier version and
+are retained as evidence; use the version-2 guidance above for current execution.
+
 
 After Google/Microsoft OAuth configuration was added, the full offline suite
 passed **72 tests**, with one live test skipped (1.85s). The live authentication
@@ -52,21 +100,11 @@ choose a new filename rather than overwriting it. Output cannot be placed in the
 raw source directory. A process interruption can leave a partial newly created
 export; inspect it and use a new output path instead of silently replacing it.
 
-## SQL templates: prepared only
+## Historical SQL previews
 
-`sql/004_staging_preview.sql` and `sql/005_mart_preview.sql` contain SELECT-only
-preview transformations scoped by a bound source SHA-256. The staging preview
-requires schema, type, null, precision, and conflicting-period validation first;
-numeric conversion alone is not validation. Templates have not been executed or
-validated by a live Snowflake SQL engine.
-
-```powershell
-python -m telecom_pipeline.snowflake_loader --database TELECOM_DB --render-sql 004_staging_preview.sql
-python -m telecom_pipeline.snowflake_loader --database TELECOM_DB --render-sql 005_mart_preview.sql
-```
-
-Rendering does not connect. Do not run cloud DDL, MERGE, `--execute-approved`, or
-enable the live test during this local preparation stage.
+The earlier legacy STAGING/MART preview workflow is retired. Its source remains
+on `backup-original`; use the [current SQL index](sql-index.md) for the retained
+manual warehouse scripts. No current-contract STAGING load has been implemented.
 
 ## Actual results
 

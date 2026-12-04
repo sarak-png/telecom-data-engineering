@@ -1,114 +1,54 @@
-# Private Snowflake authentication
+# Private Snowflake connection setup
 
-**Current sign-in: Google/Microsoft, confirmed by the user.** The local OAuth
-path below is the applicable option; the password section is retained only as
-an alternative for accounts that already use password/MFA.
+`snowflake_config.py` owns environment-based authentication options and identifier
+validation. `snowflake_readonly.py` owns the fixed SELECT, opt-in connection,
+resource cleanup and redacted diagnostics. The separate authentication and
+database-discovery utilities were retired; there is no SHOW DATABASES workflow
+or password-prompt CLI. The historical source remains on `backup-original`.
 
-## Google/Microsoft: local OAuth
+## Existing Google/Microsoft OAuth configuration
 
-Snowflake's built-in `SNOWFLAKE$LOCAL_APPLICATION` integration supports local
-browser sign-in via `OAUTH_AUTHORIZATION_CODE`, if present and enabled. No custom
-integration or client secret is needed for that path. See [official local OAuth
-instructions](https://docs.snowflake.com/en/user-guide/oauth-local-applications).
+Use your existing working account configuration and already-granted TELECOM_READONLY
+role. No authentication integration, role, policy or grant is created by this code.
+Set account/user variables privately in your own terminal. `.env.example` is a
+reference template and is not loaded automatically. Never print connection options
+or commit credentials, tokens, private keys or environment files.
 
-ACCOUNTADMIN and other privileged roles are blocked by OAuth defaults. Use an
-existing non-privileged role such as SYSADMIN if already granted. The project
-rejects privileged OAuth roles rather than changing security policies. See
-[OAuth role restrictions](https://docs.snowflake.com/en/user-guide/oauth-snowflake-overview).
+Example in PowerShell, after configuring private account/user variables:
 
 ```powershell
 conda activate telecom_de
-$env:SNOWFLAKE_ACCOUNT = Read-Host 'Snowflake organization-account identifier'
-$env:SNOWFLAKE_USER = Read-Host 'Snowflake login username'
-$env:SNOWFLAKE_WAREHOUSE = 'SNOWFLAKE_LEARNING_WH'
-$env:SNOWFLAKE_DATABASE = 'TELECOM_DB'
-$env:SNOWFLAKE_ROLE = 'SYSADMIN' # use only if already granted
+$env:SNOWFLAKE_ROLE = 'TELECOM_READONLY'
 $env:SNOWFLAKE_AUTHENTICATOR = 'OAUTH_AUTHORIZATION_CODE'
-python -m telecom_pipeline.auth_check
-```
-
-Sign in with Google/Microsoft in the browser that opens. Do not share passwords,
-browser codes, callback URLs, or tokens. PKCE is enabled; token caching is
-disabled. The connector uses tokens temporarily in memory to establish the
-session. The check omits the database context and performs read-only discovery.
-Only the process's connection role changes; no cloud role/grant is modified.
-The role and integration availability still require live verification.
-
-If authentication fails, inspect the existing integration from your already
-authenticated Snowflake worksheet using read-only SQL:
-
-```sql
-SHOW SECURITY INTEGRATIONS LIKE 'SNOWFLAKE$LOCAL_APPLICATION';
-```
-
-Check its exact name and ENABLED value. Do not create or alter the integration
-or account policies. If SYSADMIN is unavailable, use another already granted
-non-privileged role. Share only sanitized error codes or the non-secret integration
-name/enabled result. A failed connection does not authorize resource changes.
-
-The externalbrowser attempt failed before SQL execution with 250001 / 08001 and
-SAML identity-provider indicators. The account's normal login method determines
-the next path; no password or token should be shared in chat.
-
-| Existing sign-in method | Python path |
-| --- | --- |
-| Snowflake password with existing MFA | Hidden terminal password prompt; MFA remains enforced |
-| Organization SAML SSO | externalbrowser with the existing SAML integration |
-| Google/Microsoft OIDC | OAuth authorization-code flow with compatible existing account configuration |
-| Key pair | Only if the public key is already registered |
-
-Do not create integrations, register keys, reset passwords, change policies, or
-disable MFA as part of this task. See [official authentication options](https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-api)
-and [SSO protocol differences](https://docs.snowflake.com/en/user-guide/admin-security-fed-auth-overview).
-
-## Password/MFA, if this is how you already sign in
-
-Run this in **your own terminal**, not in chat or a notebook:
-
-```powershell
-conda activate telecom_de
-$env:SNOWFLAKE_ACCOUNT = Read-Host 'Snowflake organization-account identifier'
-$env:SNOWFLAKE_USER = Read-Host 'Snowflake username'
-$env:SNOWFLAKE_ROLE = 'ACCOUNTADMIN'
 $env:SNOWFLAKE_WAREHOUSE = 'SNOWFLAKE_LEARNING_WH'
 $env:SNOWFLAKE_DATABASE = 'TELECOM_DB'
-$env:SNOWFLAKE_AUTHENTICATOR = 'username_password_mfa'
-python -m telecom_pipeline.auth_check --prompt-password
+python -m telecom_pipeline.readonly_dry_run data/raw/tra-open-data-traffic.csv --input-mode FULL_SNAPSHOT --live-read-only --diagnostics
 ```
 
-Only enter the password at the hidden terminal prompt. It is not placed in a
-command argument, environment variable, source file, or chat. The module fails
-if private non-echoing input is unavailable. Approve your existing MFA flow; if
-the account requires a flow the script cannot complete, stop and identify the
-supported method rather than weakening security.
+This is an optional **manual** live read, not an offline setup/test command.
+The fixed SELECT checks actual fact-table access while connecting. Reading a
+suspended warehouse may resume it and incur compute charges. Review only the
+sanitized diagnostic labels; raw connector messages can contain private details.
 
-The password stays in process memory during authentication; Python cannot
-guarantee zeroization of immutable strings. The module does not persist it.
-Client token caching is explicitly disabled. No tokens are requested from you
-or printed. Errors contain only exception class, code, and SQLSTATE, not the
-connector's potentially sensitive exception text. Share only sanitized results.
+The existing OAuth configuration uses LOCAL_APPLICATION, PKCE and disabled
+credential caching. Privileged OAuth roles are rejected instead of weakening
+account policies. Its availability still depends on your existing account setup;
+Google/Microsoft Snowsight sign-in alone does not prove connector compatibility.
+See Snowflake's [local OAuth documentation](https://docs.snowflake.com/en/user-guide/oauth-local-applications)
+and [OAuth restrictions](https://docs.snowflake.com/en/user-guide/oauth-snowflake-overview).
 
-The connection omits the database context so absent TELECOM_DB does not prevent
-authentication. The only SQL is a read-only SHOW DATABASES lookup with exact-name
-filtering. An example success response is:
+## Other existing authentication methods
 
-```json
-{"status":"AUTHENTICATED","database":"TELECOM_DB","exists":false,"read_only":true}
-```
+Connection configuration continues to support externalbrowser for an existing
+compatible SSO setup, SNOWFLAKE_JWT with an existing private-key file, and
+snowflake/username_password_mfa where already enabled. Password methods require
+SNOWFLAKE_PASSWORD supplied privately, or an existing caller-provided password
+callback to `connection_options()`. The removed CLI's hidden terminal prompt is
+not replaced. No password/token should appear in a shell command, documentation,
+Git-tracked file or report. Existing key-file/passphrase variables are listed in
+`.env.example`; this guide does not create keys or change authentication policies.
 
-This is an **example**, not an actual observed success. The password/MFA path is
-unit-tested but has not been tested against your account. Read-only success does
-not authorize any database creation or loading.
-
-## Existing SAML SSO
-
-Use the same non-secret environment settings with
-`$env:SNOWFLAKE_AUTHENTICATOR = 'externalbrowser'`, then run:
-
-```powershell
-python -m telecom_pipeline.auth_check
-```
-
-Do not supply `--prompt-password` for browser authentication. Google/Microsoft
-sign-in is not automatically SAML SSO. Local OAuth is now configured above. No
-new cloud authentication resources will be created without approval.
+Authentication configuration, identifier checks, credential handling, OAuth role
+restrictions and adapter redaction are covered by retained offline tests. No
+successful live authentication is implied by those mocked checks. Use the
+[read-only guide](snowflake-readonly-dry-run.md) for report interpretation.

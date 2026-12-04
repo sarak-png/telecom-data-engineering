@@ -1,98 +1,38 @@
-"""Opt-in offline binary64 assessment with exact source comparisons and evidence gates."""
+"""Exact Decimal and binary64 diagnostics; no tolerance or source-value recovery."""
 import argparse
 from collections import Counter
-from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 import json
 import math
+import os
 from pathlib import Path
 
-from .incremental import COLUMN_MAPPING, METRIC_COLUMNS, CanonicalRecord
-from .readers import read_source
+from .incremental import COLUMN_MAPPING, METRIC_COLUMNS, canonicalize_record
+from .ingestion import read_source
 from .snowflake_config import WAREHOUSE_CONTRACT
+from .validation import parse_number
+from .snowflake_readonly import TABLE, ReadOnlyError, fetch_quarterly_records
 
 
-POLICY_VERSION = "OFFLINE_FLOAT_ASSESSMENT_V1"
+POLICY_VERSION = "OFFLINE_FLOAT_ASSESSMENT_V2"
 _UNKNOWN = object()
 
 
-@dataclass(frozen=True)
-class DocumentedPrecision:
-    """Caller-supplied metric-specific, approved source-grid evidence.
+def assess_metric(metric, incoming, observed_float, *, accepted_source=_UNKNOWN):
+    """Compare canonical source evidence and the expected binary64 projection.
 
-    No TRA precision rules are supplied by default. Test evidence must be labeled
-    synthetic. References are audit assertions that require independent review.
-    """
-    metric: str
-    decimal_places: int
-    evidence_reference: str
-    approved_by: str
-
-    def __post_init__(self):
-        if self.metric not in METRIC_COLUMNS:
-            raise ValueError("Unknown telecom metric")
-        if type(self.decimal_places) is not int or self.decimal_places < 0:
-            raise ValueError("Documented decimal places must be a nonnegative integer")
-        if not self.evidence_reference.strip() or not self.approved_by.strip():
-            raise ValueError("Documented precision requires evidence and reviewer references")
-
-
-def _decimal(metric, value):
-    values = tuple(value if name == metric else None for name in METRIC_COLUMNS)
-    return CanonicalRecord(1, 1, values).metrics[METRIC_COLUMNS.index(metric)]
-
-
-def _grid_value(number, rule):
-    """Recover a unique nonnegative grid point strictly inside the float cell.
-
-    Exact midpoint boundaries remain unresolved. Fraction arithmetic makes this
-    independent of the active Decimal context and introduces no ULP threshold.
-    """
-    current = Fraction.from_float(number)
-    previous = Fraction.from_float(math.nextafter(number, -math.inf))
-    following_float = math.nextafter(number, math.inf)
-    following = (Fraction.from_float(following_float) if math.isfinite(following_float)
-                 else current + (current - previous))
-    lower, upper = (previous + current) / 2, (current + following) / 2
-    multiplier = 10 ** rule.decimal_places
-    if (lower * multiplier).denominator == 1 or (upper * multiplier).denominator == 1:
-        return None
-    first = max(0, math.floor(lower * multiplier) + 1)
-    last = math.ceil(upper * multiplier) - 1
-    if first != last:
-        return None
-    candidate = Decimal((0, tuple(int(digit) for digit in str(first)), -rule.decimal_places))
-    # Exclude boundary cases and verify Python's actual binary64 projection.
-    return candidate if float(candidate) == number else None
-
-
-def assess_metric(metric, incoming, observed_float, *, accepted_source=_UNKNOWN, precision=None):
-    """Assess one metric without changing classifier hashes or approval state.
-
-    Source changes use exact accepted Decimal evidence when supplied. Otherwise,
-    numeric source equality stays unresolved until a documented grid identifies
-    a unique candidate. NULL transitions are always kept distinct from zero.
+    Without canonical baseline evidence, FLOAT cannot establish source equality.
+    NULL stays distinct from zero; even one ULP of disagreement requires review.
     """
     if metric not in METRIC_COLUMNS:
         raise ValueError("Unknown telecom metric")
     if observed_float is not None and (
             type(observed_float) is not float or not math.isfinite(observed_float) or observed_float < 0):
         raise ValueError("Observed metric requires a finite nonnegative Python float or None")
-    incoming = _decimal(metric, incoming)
-    if precision is not None and precision.metric != metric:
-        raise ValueError("Precision evidence belongs to a different metric")
+    incoming = parse_number(incoming, metric)
     accepted_known = accepted_source is not _UNKNOWN
-    accepted = _decimal(metric, accepted_source) if accepted_known else None
-    if precision is not None:
-        for value in (incoming, accepted):
-            if value is not None and (Fraction(value) * 10 ** precision.decimal_places).denominator != 1:
-                raise ValueError("Source value violates the documented precision grid")
-    recovered = None
-    if not accepted_known and precision is not None and observed_float is not None:
-        recovered = _grid_value(observed_float, precision)
-        if recovered is not None:
-            accepted, accepted_known = recovered, True
+    accepted = parse_number(accepted_source, metric) if accepted_known else None
     if accepted_known:
         source_change = "UNCHANGED" if incoming == accepted else "REVISED"
     elif incoming is None and observed_float is None:
@@ -122,12 +62,7 @@ def assess_metric(metric, incoming, observed_float, *, accepted_source=_UNKNOWN,
     return {
         "policy_version": POLICY_VERSION, "metric": metric,
         "source_change": source_change,
-        "accepted_evidence": "CANONICAL_SOURCE" if accepted_source is not _UNKNOWN else
-                             "DOCUMENTED_GRID" if recovered is not None else "UNAVAILABLE",
-        "documented_decimal_places": precision.decimal_places if precision else None,
-        "precision_evidence": precision.evidence_reference if precision else None,
-        "precision_approved_by": precision.approved_by if precision else None,
-        "recovered_grid_value": str(recovered) if recovered is not None else None,
+        "accepted_evidence": "CANONICAL_SOURCE" if accepted_known else "UNAVAILABLE",
         "observed_shortest_decimal": str(observed_float) if observed_float is not None else None,
         "observed_exact_binary_decimal": str(exact_binary) if exact_binary is not None else None,
         "reference_exactly_representable": reference == exact_binary if reference is not None and exact_binary is not None else None,
@@ -149,7 +84,7 @@ def profile_source(path):
         counts = Counter()
         nulls = 0
         for value in frame[raw]:
-            parsed = _decimal(metric, value)
+            parsed = parse_number(value, metric)
             if parsed is None:
                 nulls += 1
             else:
@@ -160,10 +95,119 @@ def profile_source(path):
             "source_column": raw, "warehouse_type": next(column["type"] for column in
                 WAREHOUSE_CONTRACT["objects"]["quarterly_fact"]["columns"] if column["name"] == metric),
             "observed_decimal_places": dict(sorted(counts.items())), "null_count": nulls,
-            "documented_decimal_places": None, "precision_evidence": None,
         }
     return {"policy_version": POLICY_VERSION, "source_sha256": source.inspection["sha256"],
             "row_count": len(frame), "metrics": metrics, "publication_allowed": False}
+
+
+_FAILURES = {"NULL_MISMATCH", "UNEXPLAINED_FLOAT_MISMATCH", "OVERFLOW", "UNDERFLOW", "MISSING_PERIOD"}
+
+
+def compare_snapshot(source, snapshot):
+    """Pure report building; source is a reader result, snapshot an adapter result."""
+    raw_names = tuple(raw for raw, _ in COLUMN_MAPPING)
+    if tuple(source.data.columns) != raw_names:
+        raise ValueError("Expected the original nine-column RAW CSV schema")
+    source_rows = []
+    source_keys = set()
+    for raw in source.data.to_dict(orient="records"):
+        record = canonicalize_record(raw)
+        if record.key in source_keys:
+            raise ValueError("Duplicate source period")
+        source_keys.add(record.key)
+        source_rows.append((record, raw))
+    warehouse = {record.key: record for record in snapshot.records}
+    if len(warehouse) != len(snapshot.records):
+        raise ValueError("Duplicate warehouse period")
+    source_rows.sort(key=lambda pair: pair[0].key)
+    metrics, total, differences = {}, Counter(), []
+    for index, (raw_name, metric) in enumerate(COLUMN_MAPPING[2:]):
+        checks, counts = [], Counter()
+        for record, raw in source_rows:
+            value = record.metrics[index]
+            sample = {"year": record.year, "quarter": record.quarter, "metric": metric,
+                      "source_decimal_text": str(raw[raw_name]) if value is not None else None}
+            if record.key not in warehouse:
+                check = {**sample, "result": "MISSING_PERIOD", "source_is_zero": value == 0,
+                         "observed_shortest_decimal": None, "observed_exact_binary_decimal": None}
+            else:
+                transported = warehouse[record.key].metrics[index]
+                # The adapter uses Decimal(str(native_float)). Converting that
+                # shortest round-trip string back recovers the native binary64.
+                observed = float(transported) if transported is not None else None
+                assessment = assess_metric(metric, value, observed)
+                readback = assessment["readback"]
+                if readback == "MATCH":
+                    result = ("EXACT_NUMERIC_MATCH" if assessment["reference_exactly_representable"]
+                              else "EXPECTED_BINARY_REPRESENTATION")
+                elif readback == "MISMATCH":
+                    result = "UNEXPLAINED_FLOAT_MISMATCH"
+                else:
+                    result = readback
+                check = {**sample, "result": result, "source_is_zero": value == 0,
+                         "observed_shortest_decimal": assessment["observed_shortest_decimal"],
+                         "observed_exact_binary_decimal": assessment["observed_exact_binary_decimal"],
+                         "source_equals_shortest_decimal": value == transported,
+                         "ulp_distance_from_projection": assessment["ulp_distance_from_projection"]}
+            checks.append(check)
+            counts[check["result"]] += 1
+            if check["result"] in _FAILURES:
+                differences.append(check)
+        # First occurrence of each result category plus zero and source min/max.
+        selected = {}
+        for check in checks:
+            selected.setdefault(check["result"], check)
+            if check["source_is_zero"]:
+                selected.setdefault("ZERO", check)
+        numeric = [(record.metrics[index], record.key) for record, _ in source_rows
+                   if record.metrics[index] is not None]
+        for label, candidate in (("MINIMUM", min(numeric, default=None)),
+                                 ("MAXIMUM", max(numeric, default=None))):
+            if candidate is not None:
+                selected[label] = next(check for check in checks if (check["year"], check["quarter"]) == candidate[1])
+        samples = {}
+        for reason, check in selected.items():
+            key = (check["year"], check["quarter"])
+            samples.setdefault(key, {**check, "selection_reasons": []})["selection_reasons"].append(reason)
+        metrics[metric] = {"counts": dict(sorted(counts.items())),
+                           "source_nulls": sum(record.metrics[index] is None for record, _ in source_rows),
+                           "source_zeros": sum(record.metrics[index] == 0 for record, _ in source_rows),
+                           "samples": [samples[key] for key in sorted(samples)]}
+        total.update(counts)
+    return {
+        "workflow": "READ_ONLY_FLOAT_CONVERSION_VALIDATION", "publication_allowed": False,
+        "status": "REQUIRES_REVIEW" if differences else "PROJECTION_CHECKS_PASSED",
+        "policy_version": POLICY_VERSION, "schema_version": WAREHOUSE_CONTRACT["contract_version"],
+        "warehouse_table": TABLE, "source_sha256": source.inspection["sha256"],
+        "source_is_historical_snapshot": source.inspection["sha256"] ==
+            WAREHOUSE_CONTRACT["historical_baseline"]["source_sha256"],
+        "source_periods": len(source_rows), "warehouse_periods": len(warehouse),
+        "metric_checks": len(source_rows) * len(METRIC_COLUMNS),
+        "read_started_at": snapshot.started_at, "read_finished_at": snapshot.finished_at,
+        "warehouse_snapshot_sha256": snapshot.sha256,
+        "extra_warehouse_periods": [list(key) for key in sorted(set(warehouse) - source_keys)],
+        "counts": dict(sorted(total.items())), "metrics": metrics,
+        "differences_requiring_review": differences,
+        "interpretation": "Projection matches agree with Python binary64 conversion of the CSV value. "
+                          "They do not establish historical source identity or the original loading path.",
+    }
+
+
+def validate_conversion(path, *, connector=None, allow_live=False, environ=None):
+    if connector is None and not allow_live:
+        raise ReadOnlyError("LIVE_READ_OPT_IN_REQUIRED")
+    environment = os.environ if environ is None else environ
+    if environment.get("SNOWFLAKE_ROLE", "").strip().upper() != "TELECOM_READONLY":
+        raise ReadOnlyError("TELECOM_READONLY_ROLE_REQUIRED")
+    source = read_source(Path(path))
+    if tuple(source.data.columns) != tuple(raw for raw, _ in COLUMN_MAPPING):
+        raise ValueError("Expected the original nine-column RAW CSV schema")
+    # Validate source keys, schema and numbers before connecting.
+    records = [canonicalize_record(row) for row in source.data.to_dict(orient="records")]
+    if len({row.key for row in records}) != len(records):
+        raise ValueError("Duplicate source period")
+    snapshot = fetch_quarterly_records(connector=connector, allow_live=allow_live, environ=environment)
+    return compare_snapshot(source, snapshot)
 
 
 def main(argv=None):

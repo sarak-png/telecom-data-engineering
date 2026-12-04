@@ -2,9 +2,9 @@
 
 This opt-in workflow compares an incoming CSV with the confirmed
 `TELECOM_DB.ANALYTICS.FACT_TELECOM_QUARTERLY` table. It reuses contract 1.1, the
-existing environment-based connection configuration, the incremental classifier,
-and optionally the local batch registry. Production ingestion and loading entry
-points remain unchanged.
+existing environment-based connection configuration and incremental classifier.
+It emits a diagnostic report without registry persistence. Local ingestion
+history remains separate in `store.py`.
 
 ## Read boundary
 
@@ -117,48 +117,32 @@ Full snapshots must include accepted history; deltas may omit prior quarters.
 The classifier retains scope, continuity and conflicting-duplicate checks.
 There is no fixed 66-row constraint for future input.
 
-## Output and optional persistence
+## Output and manual review
 
 The command emits JSON containing source SHA-256, contract version, table, input
 mode, read timestamps, warehouse snapshot fingerprint, comparison-policy label,
 input/warehouse row counts, NEW/UNCHANGED/REVISED/CONFLICTING_DUPLICATE counts,
 scope/gap diagnostics, and revised periods/metric names. It reports
-WAITING_APPROVAL if revisions exist; it never records approval or publishes data.
-READY means only that this diagnostic classifier found no hold condition.
+REQUIRES_REVIEW if revisions exist, with `requires_review=true`; it never records approval or publishes data.
+READY means only that this diagnostic classifier found no review condition.
 
-Exit codes: `0` means the report was produced (including WAITING_APPROVAL), `2`
+Exit codes: `0` means the report was produced (including REQUIRES_REVIEW), `2`
 means opt-in/CLI validation failed or the plan was REJECTED_SCOPE/REJECTED_CONFLICT,
-and `1` means input, configuration, connection, local registry or other runtime
+and `1` means input, configuration, connection or other runtime
 failure. Runtime failures produce constant error codes on stderr, without
 connector exception messages, credentials, tracebacks or account details.
 Examples include `CONNECTION_CONFIGURATION_INVALID`,
 `CONFIGURED_DATABASE_MISMATCH`, `WAREHOUSE_READ_FAILED`,
 `WAREHOUSE_COLUMN_MISMATCH`, and `DUPLICATE_WAREHOUSE_PERIOD`.
 
-Persistence is disabled by default. To register diagnostic plans, use a
-**dedicated local, non-synchronized registry** separate from future publication
-state. For example:
-
-```powershell
-$dryRunRegistry = Join-Path $env:LOCALAPPDATA 'telecom_de/control/readonly-dry-runs.sqlite3'
-python -m telecom_pipeline.readonly_dry_run data/raw/tra-open-data-traffic.csv --input-mode FULL_SNAPSHOT --live-read-only --registry $dryRunRegistry
-```
-
-The workflow calls only `BatchRegistry.register()`: no attempts, approvals,
-publication guards, or completions are invoked. New rows become PENDING;
-revisions WAITING_APPROVAL; rejected plans FAILED. These statuses describe the
-diagnostic plan only. Do not approve or promote diagnostic plans for publication.
-They contain approximate accepted values, not canonical accepted source history.
-
-The registry policy-context string is
-`READ_ONLY_FLOAT_TEXT_V1:snapshot:<warehouse-snapshot-sha256>`.
-This intentionally uses the existing policy-version identity field to bind the
-comparison policy **and observation context** without migrating the registry.
-An identical file/mode/scope and warehouse snapshot reuse the same batch ID;
-a changed warehouse snapshot gets a separate diagnostic identity. Read timestamps
-are report observations, while repeated registration leaves the original
-durable plan unchanged. An approval from an exact-source offline plan cannot be
-reused under this distinct context. Existing local registry APIs remain unchanged.
+Revised periods and changed metric names are reported for manual review. No
+SQLite registry, approval decisions, batch IDs or registry statuses are produced.
+The former `--registry` option and `registry_path` Python argument were removed.
+`requires_review` and REQUIRES_REVIEW replace the older approval-oriented labels.
+Repeated comparisons remain read-only; timestamps describe each observation and
+canonical classifications remain deterministic for the same source/baseline.
+Simple local ingestion deduplication/history remains in `store.py` and is not
+warehouse publication state.
 
 ## Investigating WAREHOUSE_READ_FAILED
 
@@ -249,16 +233,15 @@ python -m pytest tests/test_snowflake_readonly.py -q -p no:cacheprovider --baset
 
 Tests inject mock connections, including for the live-code branch and CLI.
 They assert the sole statement is the fixed SELECT, validate cleanup and safe
-errors, test precision ambiguity/NULL transitions, and prevent approval/start/
-publication calls. The actual original TRA CSV is also compared against a
+errors, and test precision ambiguity, NULL transitions and manual-review reporting. The actual original TRA CSV is also compared against a
 **mocked** binary-FLOAT projection of its own values. That test is an offline
 round-trip check, not a successful live Snowflake reconciliation.
 
-For broader offline regression, exclude the existing live test explicitly:
+For broader offline regression, run all retained tests (the legacy live-write test is retired):
 
 ```powershell
 $offlineTestTemp = Join-Path (Get-Location) ('data/ingestion/offline-tests-' + [guid]::NewGuid().ToString('N'))
-python -m pytest tests --ignore=tests/test_snowflake_live.py -q -p no:cacheprovider --basetemp $offlineTestTemp
+python -m pytest tests -q -p no:cacheprovider --basetemp $offlineTestTemp
 ```
 
 Verified locally on 2026-11-15 in `telecom_de`: **50 new integration tests
@@ -269,3 +252,10 @@ Fingerprints of all 36 pre-existing files under `telecom_pipeline`, `tests`,
 `12669dca1700108add4eeab7e5ff15dba6e1a32d4ec41e2e8cc61d1f7af28ddd`.
 CLI help was exercised without connecting. No live Snowflake authentication,
 SELECT, or warehouse reconciliation was performed.
+
+Current simplification verification (2026-12-05): the retained offline suite
+reported **323 passed**, with the live write test explicitly excluded. Registry
+persistence and its dedicated test are retired; comparison/security coverage is retained.
+
+After legacy-writer retirement (2026-12-05), all **313 retained tests passed**.
+The obsolete live-write test is removed; the normal offline suite needs no exclusion.
