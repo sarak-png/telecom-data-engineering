@@ -62,7 +62,7 @@ contracts use NUMBER(38,6) uniformly for metrics, which also accommodates this d
 
 ## Prepared SQL
 
-Run `sql/006_create_raw_tra_traffic_source.sql` yourself after reviewing it.
+Run `sql/001_create_raw_tra_traffic_source.sql` yourself after reviewing it.
 It creates only `TELECOM_DB.RAW.TRA_TRAFFIC_SOURCE` with the nine exact source
 columns as nullable VARCHAR. All names are quoted so case and spaces are retained.
 Text in RAW preserves thousands separators, trailing decimal zeros, and nulls;

@@ -78,7 +78,10 @@ The current RAW table has nine source columns, not the earlier fourteen-column
 metadata-enriched layout. The transformer uses current aliases and Decimal
 business projections, with file lineage outside the table rows. Warehouse FLOAT
 conversion and three Analytics execution-lineage fields remain deferred.
-Current-contract STAGING creation/loading also remains a separate phase.
+Current-contract STAGING creation/loading is now prepared in
+`sql/002_create_staging.sql` and `sql/003_load_staging.sql` for manual review only.
+The load is insert-only and has not been compiled or executed against Snowflake.
+See the [ordered SQL workflow](sql-index.md) for prerequisites and safeguards.
 
 `tests/test_snowflake.py` now tests shared authentication, identifier security,
 CUSTOMERS protection and credential handling only. Current-contract

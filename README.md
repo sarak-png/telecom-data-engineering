@@ -78,6 +78,11 @@ The analytics layer includes a quarterly fact table, a yearly summary view, and 
 
 Warehouse loading and SQL transformations are executed manually.
 
+The [ordered SQL workflow](docs/sql-index.md) includes current-contract STAGING
+creation and guarded insert-only loading drafts. They require manual review and
+separate execution approval. The historical Analytics loader remains limited to
+the original 66-period snapshot; it is not a future-quarter publisher.
+
 ## Incremental Processing
 
 Incoming records are compared using Year and Quarter as a composite key.
@@ -139,7 +144,7 @@ python -m telecom_pipeline.pipeline data/raw/tra-open-data-traffic.csv
 - 66 quarterly records processed.
 - 84 missing metric values identified and preserved.
 - No duplicate period keys in the historical dataset.
-- 301 retained offline tests passed on 2026-12-05 in `telecom_de`. All Snowflake connections in tests are mocked.
+- 324 offline tests passed on 2026-12-05 in `telecom_de`, including static SQL checks. All Snowflake connections in tests are mocked.
 
 The synthetic incremental test can be run without the original dataset:
 

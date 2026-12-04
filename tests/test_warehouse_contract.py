@@ -66,8 +66,9 @@ def test_mapping_covers_every_source_and_staging_column_once():
 
 
 @pytest.mark.parametrize("key,filename", [
-    ("raw_source", "sql/006_create_raw_tra_traffic_source.sql"),
+    ("raw_source", "sql/001_create_raw_tra_traffic_source.sql"),
     ("quarterly_fact", "sql/analytics/002_create_fact.sql"),
+    ("staging_clean", "sql/002_create_staging.sql"),
 ])
 def test_declared_table_contracts_match_preserved_ddl(key, filename):
     sql = (ROOT / filename).read_text(encoding="utf-8")
@@ -80,7 +81,8 @@ def test_declared_table_contracts_match_preserved_ddl(key, filename):
         quoted_name, name, data_type, required = match.groups()
         parsed.append({"name": quoted_name or name, "type": described_defaults.get(data_type, data_type), "nullable": required is None})
     assert parsed == OBJECTS[key]["columns"]
-    assert OBJECTS[key]["schema_status"] == "verified_from_live_describe"
+    expected_status = "confirmed_by_describe_export" if key == "staging_clean" else "verified_from_live_describe"
+    assert OBJECTS[key]["schema_status"] == expected_status
 
 
 @pytest.mark.parametrize("key", ["raw_source", "quarterly_fact"])
@@ -155,3 +157,65 @@ def test_connection_configuration_import_has_no_cloud_dependency():
             assert all(not item.name.startswith("snowflake") for item in node.names)
         else:
             assert not (node.module or "").startswith("snowflake")
+
+
+@pytest.mark.parametrize("filename", sorted(str(p.relative_to(ROOT)) for p in (ROOT / "sql").rglob("*.sql")))
+def test_sql_statement_boundaries_are_lexically_readable(filename):
+    # Connector lexer only: this does not compile or execute Snowflake SQL.
+    from io import StringIO
+    from snowflake.connector.util_text import split_statements
+    sql = (ROOT / filename).read_text(encoding="utf-8")
+    statements = list(split_statements(StringIO(sql)))
+    assert statements and all(statement.strip() for statement, _ in statements)
+    if "EXECUTE IMMEDIATE $$" in sql:
+        assert len(statements) == 1
+        assert sql.count("$$") == 2
+        assert sql.rstrip().endswith("$$;")
+
+
+@pytest.mark.parametrize("kind,text,valid", [
+    ("key", "2,026.00", True), ("key", "2.5", False),
+    ("key", "", False), ("key", "2,02", False),
+    ("metric", "0", True), ("metric", "1,234.1234567", True),
+    ("metric", "-1", False), ("metric", "NaN", False),
+    ("metric", "1e3", False), ("metric", "1,2", False),
+    ("metric", "garbage", False),
+])
+def test_staging_sql_numeric_grammar_rejects_malformed_values(kind, text, valid):
+    sql = (ROOT / "sql/003_load_staging.sql").read_text(encoding="utf-8")
+    patterns = re.findall(r"REGEXP_LIKE\(CELL_TEXT,\s*'([^']+)'", sql)
+    pattern = patterns[0 if kind == "key" else 1]
+    assert bool(re.fullmatch(pattern, text)) is valid
+
+
+def test_staging_grammar_covers_original_nonmissing_source_cells():
+    sql = (ROOT / "sql/003_load_staging.sql").read_text(encoding="utf-8")
+    patterns = re.findall(r"REGEXP_LIKE\(CELL_TEXT,\s*'([^']+)'", sql)
+    frame = load_tra_csv(ROOT / "data/raw/tra-open-data-traffic.csv").data
+    checked = 0
+    for index, column in enumerate(frame.columns):
+        for text in frame[column].dropna():
+            assert re.fullmatch(patterns[0 if index < 2 else 1], text.strip())
+            checked += 1
+    assert checked == 66 * 9 - 84
+
+
+def test_staging_load_has_insert_only_boundary_and_strict_contract_mapping():
+    sql = (ROOT / "sql/003_load_staging.sql").read_text(encoding="utf-8")
+    code = re.sub(r"--[^\n]*", "", sql)
+    assert re.findall(r"MERGE INTO\s+([A-Z_.]+)", code) == ["TELECOM_DB.STAGING.TRA_TRAFFIC_CLEAN"]
+    assert "WHEN NOT MATCHED THEN INSERT" in code
+    assert "WHEN MATCHED" not in code
+    assert not re.search(r"\b(?:DROP|TRUNCATE|DELETE|UPDATE|CREATE|TRY_TO_[A-Z_]+|COALESCE|NVL)\b", code)
+    assert "expected_source_rows INTEGER DEFAULT NULL" in code
+    assert "source_rows <> expected_source_rows" in code
+    assert "inserted_count := SQLROWCOUNT" in code
+    assert "after_count <> before_count + inserted_count" in code
+    assert "CURRENT_TRANSACTION()" in code and "ROLLBACK;" in code and "RAISE;" in code
+    for item in WAREHOUSE_CONTRACT["column_mapping"]:
+        assert f'AS {item["staging"]}' in code
+        assert f'TRIM("{item["raw"]}")' in code
+    for item in WAREHOUSE_CONTRACT["column_mapping"][2:]:
+        name = item["staging"]
+        assert f't.{name} IS DISTINCT FROM s.{name}' in code
+        assert f"NULLIF(TRIM(\"{item['raw']}\"), '')" in code

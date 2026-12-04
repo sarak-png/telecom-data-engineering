@@ -104,7 +104,8 @@ export; inspect it and use a new output path instead of silently replacing it.
 
 The earlier legacy STAGING/MART preview workflow is retired. Its source remains
 on `backup-original`; use the [current SQL index](sql-index.md) for the retained
-manual warehouse scripts. No current-contract STAGING load has been implemented.
+manual warehouse scripts. Current-contract STAGING DDL/load SQL is now a
+manual-review draft; it has not been executed in Snowflake.
 
 ## Actual results
 

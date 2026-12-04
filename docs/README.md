@@ -21,7 +21,7 @@ Warehouse loading is manual; automatic incremental writes and scheduling are not
 | [FLOAT conversion checks](float-conversion-validation.md) | Optional manual read-only diagnostics; no tolerance adoption |
 | [Source inspection](tra-source-inspection.md) | Original CSV layout and historical manual RAW setup |
 | [Manual quality findings](manual-data-quality-validation.md) | Recorded 66-period baseline and NULL preservation |
-| [SQL index](sql-index.md) | Current object scripts, preserved snapshot load and retired-workflow history |
+| [SQL index](sql-index.md) | Ordered manual workflow, new STAGING drafts, preserved snapshot load and retired-workflow history |
 
 ## Historical and legacy references
 
