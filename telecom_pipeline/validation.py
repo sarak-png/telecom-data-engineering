@@ -74,7 +74,7 @@ def validate(frame: pd.DataFrame) -> tuple[list[dict], dict]:
                 record[column] = None
                 continue
             try:
-                # Source frames retain their existing text and missing-cell rules.
+                # Source frames use text conversion and missing-cell rules.
                 number = parse_number(str(value).strip(), column)
             except ValidationError as exc:
                 raise ValidationError(f"Record {index}: {column} must be a finite nonnegative number") from exc
