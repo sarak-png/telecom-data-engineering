@@ -1,4 +1,4 @@
-"""Diagnostic CSV versus Snowflake comparison; never approve or publish records."""
+"""Compare source CSV records with Snowflake using a fixed SELECT."""
 import argparse
 import json
 from pathlib import Path
@@ -14,10 +14,10 @@ from .snowflake_readonly import (
 
 def dry_run(path, *, input_mode, connector=None, allow_live=False,
             encoding="utf-8-sig", declared_periods=None, environ=None):
-    """Read immutable CSV bytes through existing reader, then one warehouse SELECT.
+    """Read immutable CSV bytes, then fetch one warehouse snapshot.
 
-    Reports revised periods for manual review. No approval state or publication
-    action is recorded; local ingestion history is managed separately.
+    Reports revised periods for manual review without warehouse writes.
+    Local ingestion history is managed separately.
     """
     if connector is None and not allow_live:
         raise ReadOnlyError("LIVE_READ_OPT_IN_REQUIRED")
