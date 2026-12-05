@@ -1,4 +1,4 @@
-"""Phase 2 local ingestion CLI with batch history and JSON event logs."""
+"""Local ingestion CLI with batch history and JSON event logs."""
 import argparse
 from datetime import datetime, timezone
 import json

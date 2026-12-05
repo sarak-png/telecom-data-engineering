@@ -1,1 +1,1 @@
-"""Oman telecom pipeline: Phase 1 source inspection and ingestion."""
+"""Oman telecom ingestion, validation and read-only warehouse comparisons."""
