@@ -35,7 +35,7 @@ it is retained locally without modification.
 | Size | 5,299 bytes |
 | Encoding / delimiter | UTF-8 without BOM / comma |
 | Layout | Six comment lines, English header on line 7, Arabic labels on line 8, empty separator on line 9 |
-| Columns | Year, Quarter and seven metrics; exact names in the [source inspection](../../docs/tra-source-inspection.md) |
+| Columns | Year, Quarter and seven metrics; exact names in the [warehouse mapping](../../docs/warehouse.md#source-to-target-columns) |
 | Coverage | 66 consecutive quarterly records, 2010 Q1–2026 Q2 |
 | Missing values | Seven metric NULL counts: 0, 0, 4, 15, 32, 32, 1 in original column order |
 | Duplicate period keys | None |
@@ -83,7 +83,7 @@ dates and lineage; these are derived representations, not edits to the raw CSV.
    exact snapshot above is needed; obtain it from the maintainer only after its
    acquisition and redistribution provenance are resolved.
 
-The [root quickstart](../../README.md#safe-offline-quickstart), full offline suite
+The [root quickstart](../../README.md#run-locally), full offline suite
 and original-file FLOAT checks depend on the local CSV. Several ingestion,
 transformation, classifier, contract and mocked Snowflake tests read it; an
 integrity test checks its exact historical hash. A fresh public clone cannot
@@ -103,5 +103,5 @@ and applicable redistribution conditions have been reviewed.
 
 ## Software licensing
 
-No software `LICENSE` has been created. MIT is an option for the project owner's
-decision; any future software license must keep third-party dataset terms separate.
+No software license is included. Third-party dataset attribution and usage terms
+remain separate; this repository does not grant additional rights to TRA data.

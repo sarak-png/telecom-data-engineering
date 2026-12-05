@@ -1,178 +1,87 @@
 # Oman Telecom Data Engineering Pipeline
 
-A data engineering project using Python, SQL, and Snowflake to process and organize quarterly telecommunications data in Oman.
+A Python, SQL and Snowflake portfolio project for preserving, validating and
+organizing quarterly telecom statistics attributed to Oman's Telecommunications
+Regulatory Authority (TRA). The focus is reliable data processing and clear
+warehouse contracts.
 
-## Project Overview
-
-The project focuses on building a structured data pipeline, starting from raw CSV files through data validation, transformation, and data warehousing.
-
-It also includes incremental change detection to identify new and updated records without reprocessing unchanged data.
-
-## Dataset
-
-The dataset contains quarterly telecommunications statistics attributed to the Telecommunications Regulatory Authority (TRA) in Oman.
-
-- Period: 2010 Q1 – 2026 Q2
-- Records: 66
-- Columns: 9
-- Source: [TRA Open Data](https://tra.gov.om/open-data/traffic?lang=ar)
-
-The data includes international and local call traffic, broadband consumption, and internet capacity.
-
-The original CSV is not included in this repository because the provenance of the exact local export has not been verified. See the [data source guide](data/raw/README.md).
-
-## Tech Stack
-
-- Python and Pandas
-- SQL
-- Snowflake
-- SQLite
-- Pytest
-
-## Pipeline Architecture
+Python automates local ingestion, validation and exact-value transformations.
+Warehouse loading is manual. Optional Snowflake comparisons use a fixed SELECT
+to detect changes; **automatic Snowflake publication and scheduling are not implemented**.
 
 ```mermaid
-flowchart TD
-    A[TRA CSV] --> B[Python Ingestion]
-    B --> C[Data Validation]
-    C --> D[Data Transformation]
-    A -->|Manual Load| E[Snowflake RAW]
-    E -->|SQL| F[Snowflake STAGING]
-    F -->|SQL| G[Snowflake ANALYTICS]
-    C --> H[Incremental Change Detection]
-    G -->|Read Only| H
+flowchart LR
+    CSV[TRA CSV] --> Local[Local Python processing]
+    Local --> Ledger[SQLite history and local exports]
+    CSV -->|Manual import| RAW[RAW]
+    RAW -->|Manual SQL| STAGING[STAGING]
+    STAGING -->|Snapshot load| ANALYTICS[ANALYTICS]
+    CSV --> Compare[Incremental comparison]
+    ANALYTICS -->|Read only| Compare
 ```
 
-## Data Processing
+The reference dataset contains **66 quarters, 2010 Q1-2026 Q2**, nine
+columns and seven metrics. Its 84 missing measurements remain NULL, distinct from
+zero. The original CSV is excluded from Git because the exact export's acquisition
+provenance is unresolved. Follow the [dataset guide](data/raw/README.md); a fresh
+clone cannot reproduce source-dependent tests without the exact historical file.
+The included synthetic fixture is labeled engineering data, not real TRA measurements.
 
-The Python pipeline handles:
+The stack is **Python 3.11, Pandas, OpenPyXL, SQL, Snowflake, SQLite and Pytest**.
+Code lives in `telecom_pipeline/`, warehouse metadata in `config/`, manual SQL in
+`sql/`, and offline tests in `tests/`.
 
-- CSV and Excel file ingestion.
-- Schema and numeric validation.
-- Missing values and duplicate records.
-- Data normalization and transformation.
-- Source tracking and local batch history.
+## Run locally
 
-Local transformations use the current warehouse column names in `staging` and
-`analytics` business projections while retaining exact Decimal values and NULLs.
-File/row lineage is separate; warehouse execution metadata and FLOAT conversion
-remain deferred. See the [transformation guide](docs/local-preparation.md).
-
-Essential FLOAT diagnostics live in `precision.py`; the existing
-`float_validation` CLI remains available. Diagnostics distinguish exact source
-comparisons from binary64 projection checks, without tolerances or source-value
-recovery. Connection configuration and sanitized SELECT diagnostics replace the
-retired standalone authentication/database-discovery utilities.
-
-## Snowflake Data Warehouse
-
-The warehouse is organized into three layers:
-
-| Layer | Purpose |
-|---|---|
-| RAW | Store original source values |
-| STAGING | Clean and standardize data |
-| ANALYTICS | Store quarterly facts and analytical views |
-
-The analytics layer includes a quarterly fact table, a yearly summary view, and a data coverage view.
-
-Warehouse loading and SQL transformations are executed manually.
-
-The [ordered SQL workflow](docs/sql-index.md) includes current-contract STAGING
-creation and guarded insert-only loading drafts. They require manual review and
-separate execution approval. The historical Analytics loader remains limited to
-the original 66-period snapshot; it is not a future-quarter publisher.
-
-## Incremental Processing
-
-Incoming records are compared using Year and Quarter as a composite key.
-
-Each record is classified as:
-
-- **NEW:** A new quarterly record.
-- **UNCHANGED:** An existing record with identical values.
-- **REVISED:** An existing record with updated values.
-- **CONFLICTING_DUPLICATE:** Multiple conflicting records for the same period.
-
-SQLite tracks simple local ingestion history and deduplicated observations.
-Incremental comparisons report revised quarters and changed metrics for manual
-review using `REQUIRES_REVIEW`; there is no approval registry or publication
-planner. Snowflake comparisons are read-only. The retired framework remains
-available on the local `backup-original` branch.
-
-## Project Structure
+Use Anaconda Prompt from the repository root. Reuse `telecom_de` if present;
+create it only if absent:
 
 ```text
-telecom-data-engineering/
-├── config/
-├── data/
-├── telecom_pipeline/
-├── sql/
-├── tests/
-├── docs/
-├── requirements.txt
-├── requirements-snowflake.txt
-├── .env.example
-├── .gitignore
-└── README.md
-```
-
-## Getting Started
-
-Create and activate a Python environment:
-
-```bash
+conda env list
 conda create --name telecom_de python=3.11 pip
 conda activate telecom_de
-pip install -r requirements-snowflake.txt
+python -m pip install -r requirements-snowflake.txt
 ```
 
-After obtaining the source dataset, place it in `data/raw/` and run:
+The dependency file includes the core requirements and the connector needed by
+mocked offline tests. After acquiring `data/raw/tra-open-data-traffic.csv`:
 
-```bash
+```text
 python -m telecom_pipeline.ingestion data/raw/tra-open-data-traffic.csv
-```
-
-Run the local ingestion pipeline:
-
-```bash
 python -m telecom_pipeline.pipeline data/raw/tra-open-data-traffic.csv
-```
-
-## Testing and Results
-
-- 66 quarterly records processed.
-- 84 missing metric values identified and preserved.
-- No duplicate period keys in the historical dataset.
-- 324 offline tests passed on 2026-12-05 in `telecom_de`, including static SQL checks. All Snowflake connections in tests are mocked.
-
-The synthetic incremental test can be run without the original dataset:
-
-```bash
-python -m pytest tests/test_incremental_fixture.py -q
-```
-
-Some tests require the original historical CSV.
-
-Run all retained offline tests (Snowflake connections are mocked):
-
-```bash
+python -m telecom_pipeline.transformation data/raw/tra-open-data-traffic.csv
 python -m pytest tests -q -p no:cacheprovider
 ```
 
-Python provides no Snowflake writer. Warehouse loading remains a manual SQL workflow.
+These commands do not connect to Snowflake. Ingestion creates ignored local
+SQLite state; transformation prints a summary unless an output is requested.
+Without the original CSV, run the bundled synthetic scenario instead:
 
-## Future Improvements
+```text
+python -m pytest tests/test_incremental_fixture.py -q -p no:cacheprovider
+```
 
-- Automated incremental loading into Snowflake.
-- Pipeline scheduling and orchestration.
-- Monitoring and failure notifications.
-- Improved dataset reproducibility.
+## Verified results and limits
 
-## Documentation
+Offline verification on **2026-12-05** in `telecom_de` reported
+**324 passed, 0 failed, 0 skipped**, with no warnings. It included static SQL checks
+and mocked connections. The historical source retained 66 valid records, all 84
+missing metrics, no duplicate period keys and 66 UNCHANGED results on self-comparison.
+These offline results do not establish live Snowflake execution.
 
-Additional implementation details and technical guides are available in the [docs](docs/README.md) directory.
+**STAGING creation/loading SQL has not been compiled or executed against
+Snowflake.** STAGING validates and standardizes RAW values for Analytics. The
+Analytics loader accepts only the 66-period reference snapshot and its fixed NULL
+baseline. Future quarters require separately reviewed Analytics loading changes.
+FLOAT read-back is approximate and cannot recover
+original source precision; no comparison tolerance is enabled.
 
-## Licensing
+## Guides
 
-No software license is included. Third-party datasets remain subject to their original usage and attribution terms.
+- [Local pipeline](docs/pipeline.md): readers, validation, transformations, history and tests.
+- [Warehouse](docs/warehouse.md): confirmed schema, recorded validation and manual SQL order.
+- [Incremental detection](docs/incremental.md): modes, manual review, authentication and FLOAT checks.
+- [Dataset](data/raw/README.md): attribution, acquisition and redistribution limitations.
+
+No software license is included; third-party dataset usage and attribution terms
+remain separate.
