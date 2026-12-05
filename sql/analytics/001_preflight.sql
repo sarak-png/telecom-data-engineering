@@ -1,4 +1,4 @@
--- REVIEW DRAFT. Execute manually after approval.
+-- Manual SELECT checks for the 66-period reference snapshot.
 -- Read-only profile of the confirmed STAGING source.
 SELECT COUNT(*) AS ROW_COUNT, MIN(YEAR) AS MIN_YEAR, MAX(YEAR) AS MAX_YEAR,
        COUNT(*) - COUNT(YEAR) AS NULL_YEAR_COUNT,

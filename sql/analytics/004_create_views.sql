@@ -1,4 +1,4 @@
--- REVIEW DRAFT. Requires approval before manual execution.
+-- Manual Analytics view definitions. Review existing objects before execution.
 -- CREATE fails on existing objects, allowing their definitions to be reviewed.
 CREATE VIEW TELECOM_DB.ANALYTICS.VW_YEARLY_TELECOM_SUMMARY AS
 SELECT YEAR,

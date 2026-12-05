@@ -1,4 +1,4 @@
--- REVIEW DRAFT. Requires approval before manual execution.
+-- Manual Analytics fact definition. Review existing objects before execution.
 -- CREATE fails if this object already exists. Review its definition separately.
 -- FLOAT matches the confirmed STAGING types and retains nullable measurements.
 CREATE TABLE TELECOM_DB.ANALYTICS.FACT_TELECOM_QUARTERLY (

@@ -1,4 +1,4 @@
--- REVIEW DRAFT. Read-only manual checks after an approved load.
+-- Manual read-back checks for the 66-period reference snapshot.
 SELECT COUNT(*) AS ROW_COUNT, MIN(YEAR) AS MIN_YEAR, MAX(YEAR) AS MAX_YEAR,
        COUNT(*) - COUNT(MOBILE_LOCAL_MIN_M) AS NULL_MOBILE_LOCAL_MIN_M,
        COUNT(*) - COUNT(FIXED_LOCAL_MIN_M) AS NULL_FIXED_LOCAL_MIN_M,

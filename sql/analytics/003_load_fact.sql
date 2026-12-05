@@ -1,5 +1,5 @@
--- REVIEW DRAFT. Execute as one complete block only after approval.
--- Current-snapshot contract is 66 periods spanning 2010 Q1 through 2026 Q2.
+-- Manual Analytics snapshot load. Execute as one complete block after approval.
+-- Required snapshot: 66 consecutive periods from 2010 Q1 through 2026 Q2.
 -- Run with all source and target writers paused. Use a fresh worksheet transaction.
 -- All STAGING references are reads. Target writes are insert-only ANALYTICS MERGE.
 -- FLOAT comparisons below check direct stored-value copies without arithmetic.
