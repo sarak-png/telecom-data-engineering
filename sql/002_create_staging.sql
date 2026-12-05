@@ -1,4 +1,4 @@
--- MANUAL REVIEW DRAFT. No cloud execution performed.
+-- Manual STAGING definition. Snowflake compilation and execution are unverified.
 -- Run only if the table is absent; CREATE fails safely if it already exists.
 -- All nine columns are nullable, matching the confirmed DESCRIBE contract.
 CREATE TABLE TELECOM_DB.STAGING.TRA_TRAFFIC_CLEAN (

@@ -1,4 +1,5 @@
--- MANUAL REVIEW DRAFT. Execute as one complete block only after approval.
+-- Manual STAGING load. Execute as one complete block only after approval.
+-- Snowflake compilation and execution are unverified.
 -- Set expected_source_rows to the reviewed RAW input count (66 for the original file).
 -- RAW must contain data records only; metadata and bilingual headers are not records.
 -- Pause ALL RAW/STAGING writers; use a fresh worksheet transaction.
@@ -157,7 +158,7 @@ BEGIN
     inserted_count := SQLROWCOUNT; -- Capture before a SELECT resets DML status.
 
     -- Every source key/value must match the target, including NULL states.
-    -- A historical correction conflicts and rolls back ALL new inserts.
+    -- A change to an existing period conflicts and rolls back all inserts.
     WITH source_values AS (
         SELECT TO_NUMBER(REPLACE(TRIM("Year"), ',', ''), 38, 0) AS YEAR,
                TO_NUMBER(REPLACE(TRIM("Quarter"), ',', ''), 38, 0) AS QUARTER,
