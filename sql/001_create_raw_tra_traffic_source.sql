@@ -1,9 +1,8 @@
--- MANUAL EXECUTION ONLY. Prepared from data/raw/tra-open-data-traffic.csv.
--- User reports TELECOM_DB.RAW already exists. No database/schema creation here.
+-- Manual RAW table definition for data/raw/tra-open-data-traffic.csv.
+-- Requires TELECOM_DB.RAW to exist; this script defines only the source table.
 -- Source-only landing table: nine columns in the original CSV order.
 -- VARCHAR preserves formatting and precision for the RAW layer.
 -- No OR REPLACE / DROP / TRUNCATE. If this table exists, CREATE fails safely.
--- This is separate from the earlier metadata-enriched RAW.TRA_TRAFFIC design.
 CREATE TABLE TELECOM_DB.RAW.TRA_TRAFFIC_SOURCE (
     "Year" VARCHAR,
     "Quarter" VARCHAR,

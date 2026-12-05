@@ -1,5 +1,5 @@
--- PREPARED ONLY. Execute only after an exact-name existence check and approval.
--- No statement in this script references or changes CUSTOMERS.
+-- Manual setup. Check existing object names and obtain approval before execution.
+-- All object references are scoped to TELECOM_DB.
 CREATE DATABASE IF NOT EXISTS TELECOM_DB;
 
 -- Optional initial setup only; IF NOT EXISTS does not verify existing definitions.
